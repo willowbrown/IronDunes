@@ -2,7 +2,7 @@
 
 Online 3D tank battles, made with Unreal Engine 5.9 (C++). Third-person view with a gun sight.
 
-**[Download for Windows](https://github.com/willowbrown/IronDunes/releases/latest/download/IronDunes-win-x64.zip)** (64-bit Windows 10 or 11). Unzip, then run `IronDunes.exe`; see `HOW TO PLAY.txt`.
+**[Download the Windows installer](https://github.com/willowbrown/IronDunes/releases/latest/download/IronDunes-Setup.zip)** (64-bit Windows 10 or 11). Unzip, then run `IronDunes-Setup.exe`.
 
 ## Open in Visual Studio
 1. Open `IronDunes.sln`.
@@ -37,9 +37,9 @@ The yellow cross is where you are aiming. The green circle is where the gun poin
 - Side and rear hits do more damage. Abrams have double armour: 7 direct hits from the front, 5 from the side or 4 from behind, against 4, 3 or 2 for everyone else. Destroyed tanks return after 5 seconds.
 
 ## Sharing with friends
-`Package\IronDunes.zip` runs without Unreal Engine; instructions are in `HOW TO PLAY.txt` inside it.
-To rebuild it after changing the game, package a Shipping build into `Package`, copy `HOW TO PLAY.txt`
-`Start Server.bat` and both `Install Tailscale` files into `Package\Windows` and zip that folder:
+The installer above runs without Unreal Engine. To rebuild it after changing the game, package a Shipping build
+into `Package`, copy `HOW TO PLAY.txt`, `Start Server.bat` and both `Install Tailscale` files into
+`Package\Windows`, then run `Installer\make-installer.ps1` (needs Inno Setup 6):
 
 ```powershell
 & "$env:USERPROFILE\Epic Games\UE_5.9\Engine\Build\BatchFiles\RunUAT.bat" BuildCookRun -project="$PWD\IronDunes.uproject" -noP4 -platform=Win64 -clientconfig=Shipping -build -cook -stage -pak -package -prereqs -nodebuginfo -archive -archivedirectory="$PWD\Package"
