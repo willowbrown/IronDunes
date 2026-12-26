@@ -4,6 +4,7 @@
 #include "IronTank.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
+#include "GameFramework/PlayerInput.h"
 #include "EngineUtils.h"
 
 static const FLinearColor Gold(1.f, 0.75f, 0.25f), Dim(0.75f, 0.75f, 0.72f), Panel(0.02f, 0.02f, 0.02f, 0.6f);
@@ -36,7 +37,8 @@ void AIronHud::Box(const FString& Id, const FString& Label, float X, float Y, fl
 {
 	float MX = -1, MY = -1;
 	if (PlayerOwner) PlayerOwner->GetMousePosition(MX, MY);
-	const bool bOver = MX >= X && MX <= X + W && MY >= Y && MY <= Y + H;
+	const AIronController* PC = Cast<AIronController>(PlayerOwner);
+	const bool bOver = PC && PC->bPad ? Buttons.Num() == PC->PadFocus : MX >= X && MX <= X + W && MY >= Y && MY <= Y + H;
 	DrawRect(bOver ? FLinearColor(0.35f, 0.24f, 0.06f, 0.9f) : Panel, X, Y, W, H);
 	DrawRect(Gold, X, Y + H - 2, W, 2);
 	Text(Label, X + W / 2, Y + 9 * S, 1.4f, bOver ? Gold : FLinearColor::White, true);
@@ -63,7 +65,10 @@ void AIronHud::Menu(AIronController* PC)
 	const float CX = Canvas->ClipX / 2;
 	Text(TEXT("IRON DUNES"), CX, 70 * S, 4.5f, Gold, true);
 	Text(TEXT("Online tank battles"), CX, 170 * S, 1.4f, Dim, true);
-	if (PC->bTouch && PC->bKeypad) { Keypad(GI); return; }
+	if (PC->bPadSetup) { PadScreen(PC); return; }
+	if (PC->bKeypad) { Keypad(GI); return; }
+	// Without a keyboard, the address is entered on an on-screen keypad.
+	const bool bPick = PC->bTouch || PC->bPad;
 	float Y = 240 * S;
 	auto Next = [&](const FString& Id, const FString& Label) { Button(Id, Label, Y); Y += 56 * S; };
 	Next(TEXT("map"), FString::Printf(TEXT("Battlefield:  %s"), MapName(GI->MenuMap)));
@@ -74,12 +79,42 @@ void AIronHud::Menu(AIronController* PC)
 	Next(TEXT("host"), TEXT("Host online game"));
 	if (PC->bTouch) Next(TEXT("server"), TEXT("Run a server (nobody playing)"));
 	Next(TEXT("side"), FString::Printf(TEXT("Join side:  %s"), GI->bJoinEnemy ? TEXT("Against the host (Soviet)") : TEXT("With the host (Abrams)")));
-	if (PC->bTouch) Next(TEXT("keypad"), FString::Printf(TEXT("Host address:  %s"), *GI->Address));
-	Next(TEXT("join"), PC->bTouch ? FString(TEXT("Join game")) : FString::Printf(TEXT("Join:  %s_"), *GI->Address));
+	if (bPick) Next(TEXT("keypad"), FString::Printf(TEXT("Host address:  %s"), *GI->Address));
+	Next(TEXT("join"), bPick ? FString(TEXT("Join game")) : FString::Printf(TEXT("Join:  %s_"), *GI->Address));
+	if (!PC->bTouch) Next(TEXT("padsetup"), TEXT("Controller setup"));
 	Next(TEXT("quit"), TEXT("Quit"));
-	Text(PC->bTouch ? TEXT("To join, tap Host address, enter the host's IP address, then tap Join game.")
+	Text(PC->bPad ? TEXT("Controller: D-pad or left stick to choose, A to select, B to go back.")
+		: PC->bTouch ? TEXT("To join, tap Host address, enter the host's IP address, then tap Join game.")
 		: TEXT("To join, type the host's IP address (or paste with Ctrl+V), then click Join. The host needs UDP port 7777 open."), CX, Y + 12 * S, 0.9f, Dim, true);
 	if (!GI->Message.IsEmpty()) Text(GI->Message, CX, Y + 46 * S, 1.1f, Gold, true);
+}
+
+void AIronHud::PadScreen(AIronController* PC)
+{
+	const UIronGameInstance* GI = PC->GetGameInstance<UIronGameInstance>();
+	if (!GI) return;
+	const FPadSetup& P = GI->Pad;
+	const float CX = Canvas->ClipX / 2;
+	DrawRect(FLinearColor(0.02f, 0.02f, 0.02f, 0.85f), CX - 330 * S, 205 * S, 660 * S, 670 * S);
+	Text(TEXT("CONTROLLER SETUP"), CX, 220 * S, 2.f, Gold, true);
+	float Y = 275 * S;
+	auto Next = [&](const FString& Id, const FString& Label) { Button(Id, Label, Y); Y += 52 * S; };
+	for (int32 i = 0; i < FPadSetup::Actions; i++)
+		Next(FString::Printf(TEXT("bind:%d"), i), PC->PadBinding == i
+			? FString::Printf(TEXT("%s:  press a button..."), FPadSetup::ActionName(i))
+			: FString::Printf(TEXT("%s:  %s"), FPadSetup::ActionName(i), *FPadSetup::KeyName(P.Keys[i])));
+	Next(TEXT("pad:layout"), P.bSouthpaw ? FString(TEXT("Right stick drives, left aims")) : FString(TEXT("Left stick drives, right aims")));
+	Next(TEXT("pad:speed"), FString::Printf(TEXT("Aim speed:  %d"), P.AimSpeed));
+	Next(TEXT("pad:invert"), FString::Printf(TEXT("Invert up/down aim:  %s"), P.bInvert ? TEXT("On") : TEXT("Off")));
+	Next(TEXT("pad:dead"), FString::Printf(TEXT("Stick dead zone:  %d%%"), P.DeadZone));
+	Next(TEXT("pad:reset"), TEXT("Reset to defaults"));
+	Next(TEXT("pad:back"), TEXT("Back"));
+	// Live readout, to check that the controller is working.
+	FString Held;
+	static const FKey Sticks[] = { EKeys::Gamepad_LeftX, EKeys::Gamepad_LeftY, EKeys::Gamepad_RightX, EKeys::Gamepad_RightY };
+	float V[4];
+	for (int32 i = 0; i < 4; i++) V[i] = PC->PlayerInput ? PC->PlayerInput->GetRawKeyValue(Sticks[i]) : 0.f;
+	Text(FString::Printf(TEXT("Left stick %+.1f %+.1f     Right stick %+.1f %+.1f"), V[0], V[1], V[2], V[3]), CX, Y + 6 * S, 0.9f, Dim, true);
 }
 
 void AIronHud::Server(AIronController* PC, AIronGameState* GS)
@@ -192,16 +227,25 @@ void AIronHud::Game(AIronController* PC, AIronGameState* GS)
 
 	if (PC->bTouch && Me && !PC->bPaused) TouchControls(PC);
 	if (!GS->Winner.IsEmpty()) Text(GS->Winner, CX, 150 * S, 3.f, Gold, true);
-	if (PC->IsInputKeyDown(EKeys::Tab) || !GS->Winner.IsEmpty()) Scores(GS, Me);
-	if (PC->bPaused)
+	const UIronGameInstance* GI = PC->GetGameInstance<UIronGameInstance>();
+	if (PC->IsInputKeyDown(EKeys::Tab) || (GI && PC->PadDown(GI->Pad.Keys[FPadSetup::Scores])) || !GS->Winner.IsEmpty()) Scores(GS, Me);
+	if (PC->bPaused && PC->bPadSetup)
+	{
+		DrawRect(Panel, 0, 0, W, H);
+		PadScreen(PC);
+	}
+	else if (PC->bPaused)
 	{
 		DrawRect(Panel, 0, 0, W, H);
 		Text(TEXT("PAUSED (the battle goes on)"), CX, H * 0.22f, 2.f, Gold, true);
 		Button(TEXT("resume"), TEXT("Resume"), H * 0.34f);
-		Button(TEXT("leave"), TEXT("Leave to main menu"), H * 0.34f + 60 * S);
-		Button(TEXT("quit"), TEXT("Quit game"), H * 0.34f + 120 * S);
+		float Y = H * 0.34f + 60 * S;
+		if (!PC->bTouch) { Button(TEXT("padsetup"), TEXT("Controller setup"), Y); Y += 60 * S; }
+		Button(TEXT("leave"), TEXT("Leave to main menu"), Y);
+		Button(TEXT("quit"), TEXT("Quit game"), Y + 60 * S);
 		Text(PC->bTouch ? TEXT("Left stick drives. Drag anywhere else to aim. FIRE shoots, SIGHT looks through the gun.")
-			: TEXT("W/S drive   A/D turn   Mouse aim   Left click or Space fire   Right click gun sight   Tab scores"), CX, H * 0.34f + 200 * S, 1.f, Dim, true);
+			: PC->bPad ? TEXT("Controller: one stick drives, the other aims. Buttons are listed under Controller setup.")
+			: TEXT("W/S drive   A/D turn   Mouse aim   Left click or Space fire   Right click gun sight   Tab scores"), CX, H * 0.34f + 260 * S, 1.f, Dim, true);
 	}
 }
 

@@ -11,6 +11,8 @@
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/CommandLine.h"
 #include "Net/UnrealNetwork.h"
+#include "GameFramework/PlayerInput.h"
+#include "Misc/ConfigCacheIni.h"
 #include "SocketSubsystem.h"
 #include "IPAddress.h"
 #include "Engine/GameViewportClient.h"
@@ -18,6 +20,7 @@
 
 void UIronGameInstance::Init()
 {
+	Pad.Load();
 	Super::Init();
 	if (!GEngine) return;
 	GEngine->OnNetworkFailure().AddWeakLambda(this, [this](UWorld*, UNetDriver*, ENetworkFailure::Type, const FString& Text)
@@ -319,6 +322,201 @@ void AIronGameMode::Tick(float DeltaSeconds)
 	}
 }
 
+static const TCHAR* PadSection = TEXT("IronDunes.Controller");
+static const TCHAR* PadActions[] = { TEXT("Fire"), TEXT("Gun sight"), TEXT("Pause"), TEXT("Scores") };
+
+void FPadSetup::Reset()
+{
+	Keys[Fire] = EKeys::Gamepad_RightTrigger;
+	Keys[Sight] = EKeys::Gamepad_LeftTrigger;
+	Keys[Pause] = EKeys::Gamepad_Special_Right;
+	Keys[Scores] = EKeys::Gamepad_Special_Left;
+	bSouthpaw = bInvert = false;
+	AimSpeed = 5;
+	DeadZone = 20;
+}
+
+void FPadSetup::Load()
+{
+	if (!GConfig) return;
+	for (int32 i = 0; i < Actions; i++)
+	{
+		FString Name;
+		if (GConfig->GetString(PadSection, PadActions[i], Name, GGameUserSettingsIni))
+		{
+			const FKey Key{ FName(*Name) };
+			if (Key.IsValid()) Keys[i] = Key;
+		}
+	}
+	GConfig->GetBool(PadSection, TEXT("Southpaw"), bSouthpaw, GGameUserSettingsIni);
+	GConfig->GetBool(PadSection, TEXT("Invert"), bInvert, GGameUserSettingsIni);
+	GConfig->GetInt(PadSection, TEXT("AimSpeed"), AimSpeed, GGameUserSettingsIni);
+	GConfig->GetInt(PadSection, TEXT("DeadZone"), DeadZone, GGameUserSettingsIni);
+	AimSpeed = FMath::Clamp(AimSpeed, 1, 10);
+	DeadZone = FMath::Clamp(DeadZone, 5, 40);
+}
+
+void FPadSetup::Save() const
+{
+	if (!GConfig) return;
+	for (int32 i = 0; i < Actions; i++) GConfig->SetString(PadSection, PadActions[i], *Keys[i].GetFName().ToString(), GGameUserSettingsIni);
+	GConfig->SetBool(PadSection, TEXT("Southpaw"), bSouthpaw, GGameUserSettingsIni);
+	GConfig->SetBool(PadSection, TEXT("Invert"), bInvert, GGameUserSettingsIni);
+	GConfig->SetInt(PadSection, TEXT("AimSpeed"), AimSpeed, GGameUserSettingsIni);
+	GConfig->SetInt(PadSection, TEXT("DeadZone"), DeadZone, GGameUserSettingsIni);
+	GConfig->Flush(false, GGameUserSettingsIni);
+}
+
+const TCHAR* FPadSetup::ActionName(int32 Action) { return PadActions[Action]; }
+
+/** The buttons that can be given an action, with the names printed on an Xbox controller. */
+static const TArray<TPair<FKey, const TCHAR*>>& PadButtons()
+{
+	static const TArray<TPair<FKey, const TCHAR*>> List = {
+		{ EKeys::Gamepad_RightTrigger, TEXT("Right trigger") }, { EKeys::Gamepad_LeftTrigger, TEXT("Left trigger") },
+		{ EKeys::Gamepad_RightShoulder, TEXT("Right bumper") }, { EKeys::Gamepad_LeftShoulder, TEXT("Left bumper") },
+		{ EKeys::Gamepad_FaceButton_Bottom, TEXT("A") }, { EKeys::Gamepad_FaceButton_Right, TEXT("B") },
+		{ EKeys::Gamepad_FaceButton_Left, TEXT("X") }, { EKeys::Gamepad_FaceButton_Top, TEXT("Y") },
+		{ EKeys::Gamepad_Special_Right, TEXT("Menu") }, { EKeys::Gamepad_Special_Left, TEXT("View") },
+		{ EKeys::Gamepad_RightThumbstick, TEXT("Right stick click") }, { EKeys::Gamepad_LeftThumbstick, TEXT("Left stick click") } };
+	return List;
+}
+
+FString FPadSetup::KeyName(const FKey& Key)
+{
+	for (const auto& B : PadButtons()) if (B.Key == Key) return B.Value;
+	return Key.GetFName().ToString();
+}
+
+/** -pad=3:Gamepad_DPad_Down,5:Gamepad_LeftY:4:1 plays a controller by script (start, key, seconds, value). */
+float AIronController::PadScript(const FKey& Key, float At) const
+{
+	static FString Script;
+	static bool bRead = false;
+	if (!bRead) { bRead = true; FParse::Value(FCommandLine::Get(), TEXT("pad="), Script, false); }
+	if (Script.IsEmpty()) return 0;
+	TArray<FString> Steps;
+	Script.ParseIntoArray(Steps, TEXT(","));
+	for (const FString& Step : Steps)
+	{
+		TArray<FString> P;
+		Step.ParseIntoArray(P, TEXT(":"));
+		if (P.Num() < 2 || P[1] != Key.GetFName().ToString()) continue;
+		const float From = FCString::Atof(*P[0]), Long = P.Num() > 2 ? FCString::Atof(*P[2]) : 0.15f;
+		if (At >= From && At < From + Long) return P.Num() > 3 ? FCString::Atof(*P[3]) : 1.f;
+	}
+	return 0;
+}
+
+bool AIronController::PadDown(const FKey& Key) const
+{
+	return IsInputKeyDown(Key) || PadScript(Key, GetWorld()->GetTimeSeconds()) != 0;
+}
+
+bool AIronController::PadPressed(const FKey& Key) const
+{
+	const float Now = GetWorld()->GetTimeSeconds();
+	return WasInputKeyJustPressed(Key) || (PadScript(Key, Now) != 0 && PadScript(Key, Now - GetWorld()->GetDeltaSeconds()) == 0);
+}
+
+/** A stick axis with the dead zone taken out. Right and up are positive. */
+float AIronController::PadAxis(const FKey& Key) const
+{
+	float V = PadScript(Key, GetWorld()->GetTimeSeconds());
+	if (V == 0 && PlayerInput) V = PlayerInput->GetRawKeyValue(Key);
+	const UIronGameInstance* GI = GetGameInstance<UIronGameInstance>();
+	const float Dead = (GI ? GI->Pad.DeadZone : 20) / 100.f;
+	return FMath::Sign(V) * FMath::Clamp((FMath::Abs(V) - Dead) / (1 - Dead), 0.f, 1.f);
+}
+
+void AIronController::TickPad(float Dt)
+{
+	UIronGameInstance* GI = GetGameInstance<UIronGameInstance>();
+	if (!GI) return;
+	const bool bMenus = InMenu() || bPaused || ServerScreen();
+
+	// Waiting for the player to press the button for an action.
+	if (PadBinding >= 0)
+	{
+		PadWait -= Dt;
+		for (const auto& B : PadButtons())
+		{
+			if (!PadPressed(B.Key)) continue;
+			// Two actions never share a button: the other one takes the old button.
+			for (int32 i = 0; i < FPadSetup::Actions; i++)
+				if (GI->Pad.Keys[i] == B.Key) GI->Pad.Keys[i] = GI->Pad.Keys[PadBinding];
+			GI->Pad.Keys[PadBinding] = B.Key;
+			GI->Pad.Save();
+			PadBinding = -1;
+			return;
+		}
+		if (PadWait <= 0 || WasInputKeyJustPressed(EKeys::Escape)) PadBinding = -1;
+		return;
+	}
+
+	// Which is being used, the controller or the mouse?
+	for (const auto& B : PadButtons()) if (PadPressed(B.Key)) bPad = true;
+	for (const FKey& K : { EKeys::Gamepad_DPad_Up, EKeys::Gamepad_DPad_Down, EKeys::Gamepad_DPad_Left, EKeys::Gamepad_DPad_Right })
+		if (PadPressed(K)) bPad = true;
+	const float LX = PadAxis(EKeys::Gamepad_LeftX), LY = PadAxis(EKeys::Gamepad_LeftY);
+	if (LX != 0 || LY != 0 || PadAxis(EKeys::Gamepad_RightX) != 0 || PadAxis(EKeys::Gamepad_RightY) != 0) bPad = true;
+	float MX = 0, MY = 0;
+	if (GetMousePosition(MX, MY))
+	{
+		const FVector2D Mouse(MX, MY);
+		if (FVector2D::Distance(Mouse, LastMouse) > 4) bPad = false;
+		LastMouse = Mouse;
+	}
+	if (WasInputKeyJustPressed(EKeys::LeftMouseButton)) bPad = false;
+
+	if (!bMenus)
+	{
+		if (PadPressed(GI->Pad.Keys[FPadSetup::Pause])) { bPaused = true; PadFocus = 0; }
+		return;
+	}
+	if (PadPressed(EKeys::Gamepad_FaceButton_Right) || (!InMenu() && PadPressed(GI->Pad.Keys[FPadSetup::Pause])))
+	{
+		if (bPadSetup) Press(TEXT("pad:back"));
+		else if (bKeypad) Press(TEXT("keydone"));
+		else if (bPaused) Press(TEXT("resume"));
+		return;
+	}
+	const AIronHud* Hud = Cast<AIronHud>(GetHUD());
+	if (!Hud || Hud->AllButtons().IsEmpty()) return;
+	const auto& Buttons = Hud->AllButtons();
+	PadFocus = FMath::Clamp(PadFocus, 0, Buttons.Num() - 1);
+
+	// Move the highlight to the nearest button in the direction pushed.
+	FVector2D Dir(0, 0);
+	if (PadPressed(EKeys::Gamepad_DPad_Up)) Dir = FVector2D(0, -1);
+	else if (PadPressed(EKeys::Gamepad_DPad_Down)) Dir = FVector2D(0, 1);
+	else if (PadPressed(EKeys::Gamepad_DPad_Left)) Dir = FVector2D(-1, 0);
+	else if (PadPressed(EKeys::Gamepad_DPad_Right)) Dir = FVector2D(1, 0);
+	PadRepeat -= Dt;
+	if (FMath::Max(FMath::Abs(LX), FMath::Abs(LY)) < 0.5f) PadRepeat = 0;
+	else if (PadRepeat <= 0)
+	{
+		Dir = FMath::Abs(LY) > FMath::Abs(LX) ? FVector2D(0, -FMath::Sign(LY)) : FVector2D(FMath::Sign(LX), 0);
+		PadRepeat = 0.25f;
+	}
+	if (!Dir.IsZero())
+	{
+		const FVector2D From = Buttons[PadFocus].Value.GetCenter();
+		float Best = 1e9f;
+		for (int32 i = 0; i < Buttons.Num(); i++)
+		{
+			const FVector2D D = Buttons[i].Value.GetCenter() - From;
+			const float Along = FVector2D::DotProduct(D, Dir), Aside = FMath::Abs(D.X * Dir.Y - D.Y * Dir.X);
+			if (Along > 1 && Along + 3 * Aside < Best) { Best = Along + 3 * Aside; PadFocus = i; }
+		}
+	}
+	if (PadPressed(EKeys::Gamepad_FaceButton_Bottom))
+	{
+		const FString Id = Buttons[PadFocus].Key;
+		Press(Id);
+	}
+}
+
 AIronController::AIronController()
 {
 	bShowMouseCursor = false;
@@ -354,7 +552,12 @@ void AIronController::PlayerTick(float DeltaTime)
 	Super::PlayerTick(DeltaTime);
 	RunTests(DeltaTime);
 	const bool bMenu = InMenu();
-	if (!bMenu && WasInputKeyJustPressed(EKeys::Escape)) bPaused = !bPaused;
+	if (PadBinding < 0 && WasInputKeyJustPressed(EKeys::Escape))
+	{
+		if (bPadSetup) Press(TEXT("pad:back"));
+		else if (!bMenu) bPaused = !bPaused;
+	}
+	TickPad(DeltaTime);
 	// A server has nothing to show: keep the phone awake, but stop drawing the battlefield.
 	const bool bServing = ServerScreen();
 	if (UGameViewportClient* View = GetWorld()->GetGameViewport(); View && View->bDisableWorldRendering != bServing)
@@ -412,6 +615,22 @@ void AIronController::TickTank(AIronTank* T, float Dt)
 		CamPitch = FMath::Clamp(CamPitch + MY * Sens, -25.f, 25.f);
 		T->Throttle = (IsInputKeyDown(EKeys::W) || IsInputKeyDown(EKeys::Up) ? 1.f : 0.f) - (IsInputKeyDown(EKeys::S) || IsInputKeyDown(EKeys::Down) ? 1.f : 0.f);
 		T->Steer = (IsInputKeyDown(EKeys::D) || IsInputKeyDown(EKeys::Right) ? 1.f : 0.f) - (IsInputKeyDown(EKeys::A) || IsInputKeyDown(EKeys::Left) ? 1.f : 0.f);
+		if (const UIronGameInstance* GI = GetGameInstance<UIronGameInstance>())
+		{
+			const FPadSetup& P = GI->Pad;
+			if (PadDown(P.Keys[FPadSetup::Sight])) bZoom = true;
+			// One stick drives, the other aims.
+			const float DX = PadAxis(P.bSouthpaw ? EKeys::Gamepad_RightX : EKeys::Gamepad_LeftX);
+			const float DY = PadAxis(P.bSouthpaw ? EKeys::Gamepad_RightY : EKeys::Gamepad_LeftY);
+			const float AX = PadAxis(P.bSouthpaw ? EKeys::Gamepad_LeftX : EKeys::Gamepad_RightX);
+			const float AY = PadAxis(P.bSouthpaw ? EKeys::Gamepad_LeftY : EKeys::Gamepad_RightY);
+			// A little slack on each axis, so driving straight is easy.
+			if (FMath::Abs(DY) > 0.15f) T->Throttle = FMath::Clamp(DY * 1.2f, -1.f, 1.f);
+			if (FMath::Abs(DX) > 0.15f) T->Steer = FMath::Clamp(DX * 1.2f, -1.f, 1.f);
+			const float Turn = P.AimSpeed * 28.f * (bZoom ? 0.3f : 1.f) * Dt;
+			CamYaw = FRotator::NormalizeAxis(CamYaw + AX * FMath::Abs(AX) * Turn);
+			CamPitch = FMath::Clamp(CamPitch + AY * FMath::Abs(AY) * Turn * 0.6f * (P.bInvert ? -1.f : 1.f), -25.f, 25.f);
+		}
 		if (bTouch && Stick.SizeSquared() > 0.04f)
 		{
 			// A little slack on each axis, so driving straight is easy.
@@ -420,6 +639,13 @@ void AIronController::TickTank(AIronTank* T, float Dt)
 		}
 		float Unused;
 		if (bAuto && !FParse::Value(FCommandLine::Get(), TEXT("closeup="), Unused)) { T->Throttle = 0.6f; T->Steer = 0.15f; }
+	}
+	static float PadLogged = 0;
+	float PadUnused;
+	if (FParse::Value(FCommandLine::Get(), TEXT("pad="), PadUnused) && FMath::Abs(GetWorld()->GetTimeSeconds() - PadLogged) > 0.5f)
+	{
+		PadLogged = GetWorld()->GetTimeSeconds();
+		UE_LOG(LogTemp, Display, TEXT("PADTEST t %.1f throttle %.2f steer %.2f speed %.0f camyaw %.1f reload %.1f zoom %d hp %.0f"), PadLogged, T->Throttle, T->Steer, T->Speed(), CamYaw, T->ReloadLeft(), bZoom ? 1 : 0, T->Health);
 	}
 	const bool bTreeTest = FParse::Param(FCommandLine::Get(), TEXT("treetest"));
 	if (bTreeTest || FParse::Param(FCommandLine::Get(), TEXT("rocktest")))
@@ -442,6 +668,7 @@ void AIronController::TickTank(AIronTank* T, float Dt)
 			const FVector Start = FVector(Rock.X, Rock.Y, 0) + FRotator(0, From, 0).Vector() * (Rock.Z + 900);
 			T->ServerSpawnAt(Start, From + 180);
 		}
+		LookAlong(T->HullYaw()); // keep the gun pointing at what is being tested
 		T->Throttle = 1;
 		T->Steer = 0;
 		static float Since = 0;
@@ -489,7 +716,9 @@ void AIronController::TickTank(AIronTank* T, float Dt)
 	float Angle;
 	if (FParse::Value(FCommandLine::Get(), TEXT("closeup="), Angle)) { T->AimPoint = T->GetActorLocation() + T->GetActorForwardVector() * 6000; return; }
 	const bool bFire = bTouch ? bTouchFire : IsInputKeyDown(EKeys::LeftMouseButton);
-	if (!bPaused && (bFire || IsInputKeyDown(EKeys::SpaceBar) || bAuto)) T->TryFire();
+	const UIronGameInstance* Setup = GetGameInstance<UIronGameInstance>();
+	const bool bPadFire = Setup && PadDown(Setup->Pad.Keys[FPadSetup::Fire]);
+	if (!bPaused && (bFire || bPadFire || IsInputKeyDown(EKeys::SpaceBar) || bAuto)) T->TryFire();
 }
 
 void AIronController::CalcCamera(float DeltaTime, FMinimalViewInfo& Out)
@@ -681,7 +910,15 @@ void AIronController::Press(const FString& Id)
 	else if (Id.StartsWith(TEXT("key:")) && GI->Address.Len() < 40) GI->Address += Id.RightChop(4);
 	else if (Id == TEXT("quit")) UKismetSystemLibrary::QuitGame(this, this, EQuitPreference::Quit, false);
 	else if (Id == TEXT("resume")) bPaused = false;
-	else if (Id == TEXT("leave")) { bPaused = false; GI->bRunServer = false; UGameplayStatics::OpenLevel(this, TEXT("/Game/Maps/Arena"), true); }
+	else if (Id == TEXT("padsetup")) { bPadSetup = true; PadFocus = 0; }
+	else if (Id == TEXT("pad:back")) { bPadSetup = false; PadFocus = 0; }
+	else if (Id == TEXT("pad:layout")) { GI->Pad.bSouthpaw = !GI->Pad.bSouthpaw; GI->Pad.Save(); }
+	else if (Id == TEXT("pad:invert")) { GI->Pad.bInvert = !GI->Pad.bInvert; GI->Pad.Save(); }
+	else if (Id == TEXT("pad:speed")) { GI->Pad.AimSpeed = GI->Pad.AimSpeed % 10 + 1; GI->Pad.Save(); }
+	else if (Id == TEXT("pad:dead")) { GI->Pad.DeadZone = GI->Pad.DeadZone >= 40 ? 5 : GI->Pad.DeadZone + 5; GI->Pad.Save(); }
+	else if (Id == TEXT("pad:reset")) { GI->Pad.Reset(); GI->Pad.Save(); }
+	else if (Id.StartsWith(TEXT("bind:"))) { PadBinding = FCString::Atoi(*Id.RightChop(5)); PadWait = 8; }
+	else if (Id == TEXT("leave")) { bPaused = false; bPadSetup = false; GI->bRunServer = false; UGameplayStatics::OpenLevel(this, TEXT("/Game/Maps/Arena"), true); }
 }
 
 void AIronController::RunTests(float Dt)

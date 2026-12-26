@@ -16,7 +16,7 @@ AShell::AShell()
 
 void SpawnShell(UWorld* World, AIronTank* Shooter, const FVector& Origin, const FVector& Dir, bool bLive)
 {
-	AShell* S = World->SpawnActor<AShell>(Origin, Dir.Rotation());
+	AShell* S = World->SpawnActor<AShell>(Origin - Dir * 470.f, Dir.Rotation());
 	if (!S) return;
 	S->Velocity = Dir * ShellSpeed;
 	S->Shooter = Shooter;

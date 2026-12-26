@@ -30,6 +30,7 @@ class AIronHud : public AHUD
 public:
 	virtual void DrawHUD() override;
 	FString ButtonAt(float X, float Y) const;
+	const TArray<TPair<FString, FBox2D>>& AllButtons() const { return Buttons; }
 
 private:
 	void Text(const FString& S, float X, float Y, float Scale, FLinearColor Color, bool bCenter = false);
@@ -40,6 +41,7 @@ private:
 	void TouchControls(AIronController* PC);
 	void Server(AIronController* PC, AIronGameState* GS);
 	void Menu(AIronController* PC);
+	void PadScreen(AIronController* PC);
 	void Game(AIronController* PC, AIronGameState* GS);
 	void Scores(AIronGameState* GS, AIronTank* Me);
 	void Radar(AIronGameState* GS, AIronTank* Me, float Yaw);

@@ -32,6 +32,20 @@ float AArena::BoulderDepth(const FVector& Pos, float Yaw) const
 	return Depth;
 }
 
+float AArena::BarrelDepth(const FVector& Pos, float Yaw, float Reach) const
+{
+	const FVector2D Dir(FMath::Cos(FMath::DegreesToRadians(Yaw)), FMath::Sin(FMath::DegreesToRadians(Yaw)));
+	float Depth = 0;
+	for (const FVector& B : Boulders)
+	{
+		// The nearest point of the barrel to the middle of the rock.
+		const FVector2D To(B.X - Pos.X, B.Y - Pos.Y);
+		const float Along = FMath::Clamp(float(FVector2D::DotProduct(To, Dir)), 0.f, Reach);
+		Depth += FMath::Max(0.f, float(B.Z) - float((To - Dir * Along).Size()));
+	}
+	return Depth;
+}
+
 /** A weathered boulder: a subdivided icosahedron, roughened with noise and broken by a few flat faces. */
 void AArena::Rock(FMeshBuilder& B, FRandomStream& R, float X, float Y, float Size, bool bFootprint)
 {

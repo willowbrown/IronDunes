@@ -164,8 +164,11 @@ void AIronTank::Drive(float Dt)
 	const AArena* A = Arena();
 	const bool bInWall = Overlapping(Old, HullYaw());
 	const float Depth = A ? A->BoulderDepth(Old, HullYaw()) : 0.f;
+	const float Reach = FVector::Dist2D(Old, MuzzleLocation());
+	const float Barrel = A ? A->BarrelDepth(Old, TurretYaw, Reach) : 0.f;
 	auto Refused = [&](const FVector& P, float AtYaw)
 	{
+		if (A && A->BarrelDepth(P, TurretYaw, Reach) > Barrel + 0.001f) return true;
 		if (A && A->BoulderDepth(P, AtYaw) > Depth + 0.001f) return true;
 		return !bInWall && Overlapping(P, AtYaw);
 	};
@@ -185,7 +188,10 @@ void AIronTank::Drive(float Dt)
 	if (bDead || !Turret) return;
 	const FVector From = Gun->GetComponentLocation();
 	const FVector To = AimPoint - From;
-	TurretYaw = FMath::FixedTurn(TurretYaw, To.Rotation().Yaw, 55.f * Dt);
+	const float Turned = FMath::FixedTurn(TurretYaw, To.Rotation().Yaw, 55.f * Dt);
+	const float Length = FVector::Dist2D(GetActorLocation(), MuzzleLocation());
+	if (!A || A->BarrelDepth(GetActorLocation(), Turned, Length) <= A->BarrelDepth(GetActorLocation(), TurretYaw, Length) + 0.001f)
+		TurretYaw = Turned;
 	const float Flat = FMath::Max(1.f, To.Size2D());
 	const float Drop = 0.5f * FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(Gravity * Flat / (ShellSpeed * ShellSpeed), 0.f, 1.f)));
 	const float WorldPitch = FMath::RadiansToDegrees(FMath::Atan2(To.Z, Flat)) + Drop;

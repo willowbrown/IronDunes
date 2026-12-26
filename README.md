@@ -54,6 +54,9 @@ into `Package`, copy `HOW TO PLAY.txt`, `Start Server.bat` and both `Install Tai
   mode and bots at the top of the file).
 - Each player's own movement is trusted by the host, so this is for playing with friends, not strangers.
 
+## Xbox controller
+Plays with an Xbox controller on Windows: left stick drives, right stick aims, right trigger fires, left trigger is the gun sight. *Controller setup* in the main or pause menu changes these.
+
 ## Android
 **Phone as a server:** tap *Run a server (nobody playing)* and join with the address it shows (same Wi-Fi).
 

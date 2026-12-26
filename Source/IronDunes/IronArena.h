@@ -35,6 +35,8 @@ public:
 	float SupportAt(float X, float Y) const;
 	/** How deep a tank hull at this spot reaches into the boulders; 0 when clear. */
 	float BoulderDepth(const FVector& Pos, float Yaw) const;
+	/** How far a gun barrel pointing that way, reaching that far from the tank, is inside boulders. */
+	float BarrelDepth(const FVector& Pos, float Yaw, float Reach) const;
 	/** A forest tree: where it stands and which cards draw it. */
 	struct FTree
 	{

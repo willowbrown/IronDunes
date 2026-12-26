@@ -10,6 +10,21 @@
 class AArena;
 class AIronTank;
 
+/** How an Xbox-style controller is set up. Saved on this computer. */
+struct FPadSetup
+{
+	enum { Fire, Sight, Pause, Scores, Actions };
+	FKey Keys[Actions];
+	bool bSouthpaw = false, bInvert = false;
+	int32 AimSpeed = 5, DeadZone = 20; // 1 to 10, and percent of the stick's travel
+	FPadSetup() { Reset(); }
+	void Reset();
+	void Load();
+	void Save() const;
+	static const TCHAR* ActionName(int32 Action);
+	static FString KeyName(const FKey& Key);
+};
+
 USTRUCT()
 struct FFelledTree
 {
@@ -30,6 +45,7 @@ public:
 	bool bRunServer = false; // the phone menu's "server with nobody playing" was chosen
 	FString Address = TEXT("127.0.0.1");
 	FString Message;
+	FPadSetup Pad;
 };
 
 UCLASS()
@@ -108,9 +124,22 @@ public:
 	FString ServerAddresses; // this device's addresses, for the server screen
 	FVector2D Stick = FVector2D::ZeroVector; // x turns right, y is down the screen
 
+	// Controller.
+	bool bPad = false;        // the controller was used last, so menus show a highlighted button
+	bool bPadSetup = false;   // the setup screen is open
+	int32 PadFocus = 0;       // the highlighted button
+	int32 PadBinding = -1;    // the action waiting for a new button, or -1
+	bool PadDown(const FKey& Key) const;
+
 private:
 	void TickTank(AIronTank* Tank, float Dt);
 	void TickTyping();
+	void TickPad(float Dt);
+	bool PadPressed(const FKey& Key) const;
+	float PadAxis(const FKey& Key) const;
+	float PadScript(const FKey& Key, float At) const;
+	float PadWait = 0, PadRepeat = 0;
+	FVector2D LastMouse = FVector2D::ZeroVector;
 	void TickTouch();
 	bool Finger(int32 Index, FVector2D& At) const;
 	void Click();
