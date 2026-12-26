@@ -27,6 +27,10 @@ Menu button    pause          View button    scores
 In menus: D-pad or left stick to choose, A to select, B to go back.
 "Controller setup" (main menu or pause menu) changes buttons, sticks and aim speed.
 
+THE TWO TANKS
+- M1E3 Abrams: double armour, hits harder, reloads in 2.5 seconds.
+- T-72 style: softer hit, reloads in 3.5 seconds.
+
 PLAYING TOGETHER
 - One player clicks "Host online game".
 - Everyone else types the host's IP address in the Join box and clicks "Join".

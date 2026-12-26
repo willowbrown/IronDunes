@@ -381,6 +381,8 @@ void AIronTank::ServerDamage(float Amount, AIronTank* By)
 	AIronGameState* GS = GetWorld()->GetGameState<AIronGameState>();
 	if (!GS || !GS->Winner.IsEmpty()) return;
 	if (By && By != this && Team && By->Team == Team) return;
+	// The T-72's gun hits softer than the Abrams'.
+	if (By && By->Kind == 2) Amount *= 0.7f;
 	// The players' side (the Abrams) has double armour.
 	if (Kind == 1) Amount *= 0.5f;
 	Health -= Amount;

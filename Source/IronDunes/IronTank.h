@@ -50,7 +50,7 @@ public:
 	float HitMarker = 0, HurtFlash = 0;
 
 	float ReloadLeft() const { return Reload; }
-	static float ReloadTime() { return 2.5f; }
+	float ReloadTime() const { return Kind == 2 ? 3.5f : 2.5f; } // the T-72 loads slower
 	FVector MuzzleLocation() const;
 	FVector GunDirection() const;
 	float Speed() const { return CurrentSpeed; }

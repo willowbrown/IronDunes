@@ -203,7 +203,7 @@ void AIronHud::Game(AIronController* PC, AIronGameState* GS)
 		Text(FString::Printf(TEXT("ARMOUR %.0f"), Me->Health), 34 * S, H - 112 * S, 1.1f, FLinearColor::White);
 		DrawRect(FLinearColor(0.15f, 0.15f, 0.15f), 34 * S, H - 84 * S, 320 * S, 12 * S);
 		DrawRect(Me->Health > 35 ? FLinearColor(0.3f, 0.8f, 0.3f) : FLinearColor(0.9f, 0.25f, 0.15f), 34 * S, H - 84 * S, 320 * S * Me->Health / 100, 12 * S);
-		const float Ready = 1 - Me->ReloadLeft() / AIronTank::ReloadTime();
+		const float Ready = 1 - Me->ReloadLeft() / Me->ReloadTime();
 		Text(Ready >= 1 ? TEXT("CANNON READY") : TEXT("LOADING..."), 34 * S, H - 66 * S, 0.9f, Ready >= 1 ? Gold : Dim);
 		DrawRect(Gold, 34 * S, H - 38 * S, 320 * S * Ready, 8 * S);
 		Text(FString::Printf(TEXT("%.0f km/h    kills %d"), FMath::Abs(Me->Speed()) * 0.036f, Me->Kills), 400 * S, H - 50 * S, 1.f, Dim);
