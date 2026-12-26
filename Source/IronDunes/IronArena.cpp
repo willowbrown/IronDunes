@@ -6,7 +6,9 @@
 #include "Components/DirectionalLightComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Components/VolumetricCloudComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Components/ExponentialHeightFogComponent.h"
 
 UMaterialInstanceDynamic* MakeSurface(UObject* Outer, bool bLocal, const TCHAR* Tex, FLinearColor Tint, float Tile, float Metal, float RoughScale)
@@ -106,6 +108,18 @@ void AArena::BuildSky()
 	USkyAtmosphereComponent* Atmo = NewObject<USkyAtmosphereComponent>(this);
 	Atmo->SetupAttachment(RootComponent);
 	Atmo->RegisterComponent();
+	if (W->GetFeatureLevel() <= ERHIFeatureLevel::ES3_1)
+	{
+		// Phones draw the atmosphere only on a dome around the battlefield.
+		UStaticMeshComponent* Dome = NewObject<UStaticMeshComponent>(this);
+		Dome->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere")));
+		Dome->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Sky.M_Sky")));
+		Dome->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Dome->SetCastShadow(false);
+		Dome->SetWorldScale3D(FVector(4000));
+		Dome->SetupAttachment(RootComponent);
+		Dome->RegisterComponent();
+	}
 	UVolumetricCloudComponent* Cloud = NewObject<UVolumetricCloudComponent>(this);
 	Cloud->SetupAttachment(RootComponent);
 	if (UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst")))

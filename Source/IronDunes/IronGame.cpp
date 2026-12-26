@@ -477,14 +477,13 @@ void AIronController::CalcCamera(float DeltaTime, FMinimalViewInfo& Out)
 		const FVector At(FMath::Cos(A) * 7000, FMath::Sin(A) * 7000, 3200);
 		Out.Location = At;
 		Out.Rotation = (FVector(0, 0, 200) - At).Rotation();
-		for (TActorIterator<AIronTank> It(GetWorld()); It; ++It)
+		if (TActorIterator<AIronTank> It(GetWorld()); It)
 		{
 			// Follow one of the fighting tanks closely.
 			const FVector P = It->GetActorLocation();
 			Out.Location = P + FVector(FMath::Cos(A * 3) * 1100, FMath::Sin(A * 3) * 1100, 350);
 			Out.Rotation = (P + FVector(0, 0, 60) - Out.Location).Rotation();
 			Out.FOV = 70;
-			break;
 		}
 		return;
 	}

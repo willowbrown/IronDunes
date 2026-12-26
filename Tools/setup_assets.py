@@ -174,6 +174,20 @@ mel.connect_material_property(soft, "", unreal.MaterialProperty.MP_OPACITY)
 mel.recompile_material(m)
 eal.save_loaded_asset(m)
 
+# Phones have no sky of their own: they need a dome carrying the atmosphere.
+m = new_material("M_Sky")
+m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+m.set_editor_property("two_sided", True)
+m.set_editor_property("is_sky", True)
+view = node(m, unreal.MaterialExpressionSkyAtmosphereViewLuminance)
+disk = node(m, unreal.MaterialExpressionSkyAtmosphereLightDiskLuminance)
+total = node(m, unreal.MaterialExpressionAdd)
+mel.connect_material_expressions(view, "", total, "A")
+mel.connect_material_expressions(disk, "", total, "B")
+mel.connect_material_property(total, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+mel.recompile_material(m)
+eal.save_loaded_asset(m)
+
 if not eal.does_asset_exist("/Game/Maps/Arena"):
     unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).new_level("/Game/Maps/Arena")
 unreal.log("IRONDUNES_SETUP_DONE")
