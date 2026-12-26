@@ -52,6 +52,7 @@ void AIronHud::DrawHUD()
 	if (!PC || !GS || !Canvas) return;
 	S = Canvas->ClipY / 900.f;
 	if (GS->bInMenu) Menu(PC);
+	else if (PC->ServerScreen()) Server(PC, GS);
 	else Game(PC, GS);
 }
 
@@ -71,6 +72,7 @@ void AIronHud::Menu(AIronController* PC)
 	Y += 14 * S;
 	Next(TEXT("play"), TEXT("Play against bots"));
 	Next(TEXT("host"), TEXT("Host online game"));
+	if (PC->bTouch) Next(TEXT("server"), TEXT("Run a server (nobody playing)"));
 	Next(TEXT("side"), FString::Printf(TEXT("Join side:  %s"), GI->bJoinEnemy ? TEXT("Against the host (Soviet)") : TEXT("With the host (Abrams)")));
 	if (PC->bTouch) Next(TEXT("keypad"), FString::Printf(TEXT("Host address:  %s"), *GI->Address));
 	Next(TEXT("join"), PC->bTouch ? FString(TEXT("Join game")) : FString::Printf(TEXT("Join:  %s_"), *GI->Address));
@@ -78,6 +80,21 @@ void AIronHud::Menu(AIronController* PC)
 	Text(PC->bTouch ? TEXT("To join, tap Host address, enter the host's IP address, then tap Join game.")
 		: TEXT("To join, type the host's IP address (or paste with Ctrl+V), then click Join. The host needs UDP port 7777 open."), CX, Y + 12 * S, 0.9f, Dim, true);
 	if (!GI->Message.IsEmpty()) Text(GI->Message, CX, Y + 46 * S, 1.1f, Gold, true);
+}
+
+void AIronHud::Server(AIronController* PC, AIronGameState* GS)
+{
+	const float CX = Canvas->ClipX / 2;
+	DrawRect(FLinearColor(0.02f, 0.02f, 0.02f, 1), 0, 0, Canvas->ClipX, Canvas->ClipY);
+	Text(TEXT("SERVER RUNNING"), CX, 110 * S, 3.f, Gold, true);
+	Text(PC->ServerAddresses.IsEmpty() ? FString(TEXT("No network found. Turn on Wi-Fi, then start the server again."))
+		: TEXT("Join address:  ") + PC->ServerAddresses, CX, 230 * S, 1.6f, FLinearColor::White, true);
+	// The server's own seat is not a player.
+	Text(FString::Printf(TEXT("Players connected:  %d"), FMath::Max(GS->PlayerArray.Num() - 1, 0)), CX, 310 * S, 1.6f, FLinearColor::White, true);
+	Text(FString::Printf(TEXT("%s,  %s,  %d:%02d left"), MapName(GS->MapId), ModeName(GS->ModeId), GS->TimeLeft / 60, GS->TimeLeft % 60), CX, 380 * S, 1.2f, Dim, true);
+	for (int32 i = 0; i < GS->Feed.Num(); i++) Text(GS->Feed[i], CX, (440 + 28 * i) * S, 0.9f, Dim, true);
+	Button(TEXT("leave"), TEXT("Stop server"), 640 * S);
+	Text(TEXT("Keep this app on screen and the phone charging. Players on the same Wi-Fi join with the address above."), CX, 730 * S, 0.9f, Dim, true);
 }
 
 void AIronHud::Keypad(const UIronGameInstance* GI)
@@ -227,7 +244,7 @@ void AIronHud::Radar(AIronGameState* GS, AIronTank* Me, float Yaw)
 	{
 		if (It->bDead || *It == Me) continue;
 		const FVector P = It->GetActorLocation();
-		Plot(P.X, P.Y, 8 * S, Me->Team && It->Team == Me->Team ? FLinearColor(0.3f, 1, 0.3f) : FLinearColor(1, 0.25f, 0.2f));
+		Plot(P.X, P.Y, 8 * S, Me->Team && It->Team == Me->Team ? FLinearColor(0.15f, 0.45f, 1) : FLinearColor(1, 0.25f, 0.2f));
 	}
 	Plot(Me3.X, Me3.Y, 9 * S, FLinearColor::White);
 }

@@ -11,6 +11,9 @@
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/CommandLine.h"
 #include "Net/UnrealNetwork.h"
+#include "SocketSubsystem.h"
+#include "IPAddress.h"
+#include "Engine/GameViewportClient.h"
 #include "UnrealClient.h"
 
 void UIronGameInstance::Init()
@@ -78,8 +81,11 @@ void AIronGameMode::InitGame(const FString& Name, const FString& Options, FStrin
 	const bool bAuto = FParse::Param(FCommandLine::Get(), TEXT("autoplay"));
 	bMenu = !UGameplayStatics::HasOption(Options, TEXT("Play")) && !bAuto && GetNetMode() != NM_DedicatedServer;
 	// -hostonly runs a server with nobody playing on it. 60 frames a second is plenty and leaves the CPU free.
-	bServerOnly = !bMenu && FParse::Param(FCommandLine::Get(), TEXT("hostonly"));
-	if (bServerOnly && GEngine) GEngine->SetMaxFPS(60);
+	const UIronGameInstance* Instance = GetGameInstance<UIronGameInstance>();
+	const bool bFromMenu = Instance && Instance->bRunServer;
+	bServerOnly = !bMenu && (bFromMenu || FParse::Param(FCommandLine::Get(), TEXT("hostonly")));
+	// A phone runs slower still, to spare its battery.
+	if (GEngine) GEngine->SetMaxFPS(!bServerOnly ? 0 : bFromMenu ? 30 : 60);
 	MapId = FMath::Clamp(UGameplayStatics::GetIntOption(Options, TEXT("Map"), 0), 0, 2);
 	ModeId = FMath::Clamp(UGameplayStatics::GetIntOption(Options, TEXT("Mode"), 0), 0, 1);
 	TankCount = 1 + FMath::Clamp(UGameplayStatics::GetIntOption(Options, TEXT("Bots"), 7), 0, 15);
@@ -349,6 +355,26 @@ void AIronController::PlayerTick(float DeltaTime)
 	RunTests(DeltaTime);
 	const bool bMenu = InMenu();
 	if (!bMenu && WasInputKeyJustPressed(EKeys::Escape)) bPaused = !bPaused;
+	// A server has nothing to show: keep the phone awake, but stop drawing the battlefield.
+	const bool bServing = ServerScreen();
+	if (UGameViewportClient* View = GetWorld()->GetGameViewport(); View && View->bDisableWorldRendering != bServing)
+	{
+		View->bDisableWorldRendering = bServing;
+		UKismetSystemLibrary::ControlScreensaver(!bServing);
+		if (bServing)
+		{
+			TArray<TSharedPtr<FInternetAddr>> Found;
+			ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM)->GetLocalAdapterAddresses(Found);
+			TArray<FString> List;
+			for (const TSharedPtr<FInternetAddr>& A : Found)
+			{
+				const FString Text = A->ToString(false);
+				// IPv4 only: that is what the join screen's keypad can type.
+				if (Text.Contains(TEXT(".")) && !Text.Contains(TEXT(":")) && !Text.StartsWith(TEXT("127."))) List.AddUnique(Text);
+			}
+			ServerAddresses = FString::Join(List, TEXT("   or   "));
+		}
+	}
 	const bool bCursor = bMenu || bPaused || bTouch;
 	if (bCursor != bShowMouseCursor)
 	{
@@ -534,6 +560,12 @@ void AIronController::TickTyping()
 	}
 }
 
+bool AIronController::ServerScreen() const
+{
+	const UIronGameInstance* GI = GetGameInstance<UIronGameInstance>();
+	return GI && GI->bRunServer && !InMenu() && HasAuthority();
+}
+
 bool AIronController::Finger(int32 Index, FVector2D& At) const
 {
 	float X = 0, Y = 0;
@@ -551,7 +583,10 @@ bool AIronController::Finger(int32 Index, FVector2D& At) const
 		const float T = GetWorld()->GetTimeSeconds(), S = Ht / 900.f;
 		bDown = (T > 3 && T < 3.3f) || (T > 4 && T < 4.3f);
 		X = W / 2 + (T < 3.5f ? 0 : 130 * S);
-		Y = (T < 3.5f ? 613 : 642) * S;
+		Y = (T < 3.5f ? 669 : 642) * S;
+		// -tapy=N taps once at that height instead (900 = full screen).
+		float TapY;
+		if (FParse::Value(FCommandLine::Get(), TEXT("tapy="), TapY)) { bDown = T > 3 && T < 3.3f; X = W / 2; Y = TapY * S; }
 	}
 	else if (Index == 0 && Ht > 0 && !InMenu() && FParse::Param(FCommandLine::Get(), TEXT("touchtest")))
 	{
@@ -582,7 +617,7 @@ void AIronController::TickTouch()
 	GetViewportSize(W, Ht);
 	if (!H || Ht <= 0) return;
 	const FTouchPads Pads(W, Ht);
-	const bool bButtons = InMenu() || bPaused;
+	const bool bButtons = InMenu() || bPaused || ServerScreen();
 	Stick = FVector2D::ZeroVector;
 	bTouchFire = false;
 	for (int32 i = 0; i < 5; i++)
@@ -632,7 +667,12 @@ void AIronController::Press(const FString& Id)
 	else if (Id == TEXT("mode")) GI->MenuMode = (GI->MenuMode + 1) % 2;
 	else if (Id == TEXT("bots")) GI->MenuBots = (GI->MenuBots + 2) % 17 == 0 ? 0 : (GI->MenuBots + 2) % 16;
 	else if (Id == TEXT("play")) { GI->Message.Empty(); UGameplayStatics::OpenLevel(this, TEXT("/Game/Maps/Arena"), true, Options); }
-	else if (Id == TEXT("host")) { GI->Message.Empty(); UGameplayStatics::OpenLevel(this, TEXT("/Game/Maps/Arena"), true, TEXT("listen?") + Options); }
+	else if (Id == TEXT("host") || Id == TEXT("server"))
+	{
+		GI->Message.Empty();
+		GI->bRunServer = Id == TEXT("server");
+		UGameplayStatics::OpenLevel(this, TEXT("/Game/Maps/Arena"), true, TEXT("listen?") + Options);
+	}
 	else if (Id == TEXT("join") && !GI->Address.IsEmpty()) { GI->Message = TEXT("Connecting to ") + GI->Address + TEXT("..."); ClientTravel(GI->Address + (GI->bJoinEnemy ? TEXT("?Enemy") : TEXT("")), TRAVEL_Absolute); }
 	else if (Id == TEXT("side")) GI->bJoinEnemy = !GI->bJoinEnemy;
 	else if (Id == TEXT("keypad")) bKeypad = true;
@@ -641,7 +681,7 @@ void AIronController::Press(const FString& Id)
 	else if (Id.StartsWith(TEXT("key:")) && GI->Address.Len() < 40) GI->Address += Id.RightChop(4);
 	else if (Id == TEXT("quit")) UKismetSystemLibrary::QuitGame(this, this, EQuitPreference::Quit, false);
 	else if (Id == TEXT("resume")) bPaused = false;
-	else if (Id == TEXT("leave")) { bPaused = false; UGameplayStatics::OpenLevel(this, TEXT("/Game/Maps/Arena"), true); }
+	else if (Id == TEXT("leave")) { bPaused = false; GI->bRunServer = false; UGameplayStatics::OpenLevel(this, TEXT("/Game/Maps/Arena"), true); }
 }
 
 void AIronController::RunTests(float Dt)

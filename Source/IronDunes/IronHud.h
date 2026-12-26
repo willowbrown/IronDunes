@@ -38,6 +38,7 @@ private:
 	void Keypad(const class UIronGameInstance* GI);
 	void Circle(FVector2D At, float R, FLinearColor Color, const FString& Label);
 	void TouchControls(AIronController* PC);
+	void Server(AIronController* PC, AIronGameState* GS);
 	void Menu(AIronController* PC);
 	void Game(AIronController* PC, AIronGameState* GS);
 	void Scores(AIronGameState* GS, AIronTank* Me);

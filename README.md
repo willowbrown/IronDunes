@@ -55,6 +55,8 @@ into `Package`, copy `HOW TO PLAY.txt`, `Start Server.bat` and both `Install Tai
 - Each player's own movement is trusted by the host, so this is for playing with friends, not strangers.
 
 ## Android
+**Phone as a server:** tap *Run a server (nobody playing)* and join with the address it shows (same Wi-Fi).
+
 **[Download the APK](https://github.com/willowbrown/IronDunes/releases/latest/download/IronDunes-android.apk)** (64-bit phones; tried on a Galaxy S8+ with Android 9). Open it on the phone and
 allow your browser or file app to install it. The first start takes a minute or so while graphics are prepared,
 and trees may appear late. Left stick drives, drag to aim, FIRE shoots, SIGHT looks through the gun.

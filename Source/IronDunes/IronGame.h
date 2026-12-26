@@ -27,6 +27,7 @@ public:
 	virtual void Init() override;
 	int32 MenuMap = 0, MenuMode = 0, MenuBots = 7;
 	bool bJoinEnemy = false; // the side to take when joining someone else's game
+	bool bRunServer = false; // the phone menu's "server with nobody playing" was chosen
 	FString Address = TEXT("127.0.0.1");
 	FString Message;
 };
@@ -102,6 +103,9 @@ public:
 	bool bZoom = false, bPaused = false;
 	// Phones and tablets (or -touch on a PC, where the mouse stands in for a finger).
 	bool bTouch = false, bKeypad = false;
+	/** True on the screen of a device that is only running a server. */
+	bool ServerScreen() const;
+	FString ServerAddresses; // this device's addresses, for the server screen
 	FVector2D Stick = FVector2D::ZeroVector; // x turns right, y is down the screen
 
 private:

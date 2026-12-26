@@ -6,6 +6,12 @@ Saved/
 *.sln
 *.slnx
 Package/
-Build/
+Build/*
+!Build/Windows/
+Build/Windows/*
+!Build/Windows/Application.ico
+!Build/Android/
+Build/Android/*
+!Build/Android/res/
 *.sdf
 *.suo

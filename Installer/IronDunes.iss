@@ -14,6 +14,7 @@ AppPublisher=WilBrown Creative
 AppPublisherURL=https://wilbrown.net/irondunes/
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
+SetupIconFile=..\Build\Windows\Application.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
 PrivilegesRequired=lowest
