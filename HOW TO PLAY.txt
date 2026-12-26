@@ -29,7 +29,7 @@ In menus: D-pad or left stick to choose, A to select, B to go back.
 
 THE TWO TANKS
 - M1E3 Abrams: double armour, hits harder, reloads in 2.5 seconds.
-- T-72 style: softer hit, reloads in 3.5 seconds.
+- T-72 style: softer hit, reloads in 3.5 seconds, and its shots stray when it fires on the move.
 
 PLAYING TOGETHER
 - One player clicks "Host online game".

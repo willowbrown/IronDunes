@@ -334,7 +334,12 @@ void AIronTank::TryFire()
 {
 	if (bDead || Reload > 0 || !Gun) return;
 	Reload = ReloadTime();
-	const FVector O = MuzzleLocation(), D = GunDirection();
+	const FVector O = MuzzleLocation();
+	// The Abrams shoots true at any speed. The T-72 style tank strays when it fires on the move.
+	const float Spread = Kind == 2 ? 2.5f * FMath::Clamp(FMath::Abs(CurrentSpeed) / 1400.f, 0.f, 1.f) : 0.f;
+	const FVector D = Spread > 0 ? FMath::VRandCone(GunDirection(), FMath::DegreesToRadians(Spread)) : GunDirection();
+	UE_LOG(LogTemp, Display, TEXT("SHOT kind %d speed %.0f off %.2f"), Kind, CurrentSpeed,
+		FMath::RadiansToDegrees(FMath::Acos(FMath::Min(1.0, FVector::DotProduct(D, GunDirection())))));
 	if (HasAuthority())
 	{
 		SpawnShell(GetWorld(), this, O, D, true);
