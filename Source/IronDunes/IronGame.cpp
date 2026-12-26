@@ -1,0 +1,598 @@
+#include "IronGame.h"
+#include "IronArena.h"
+#include "IronHud.h"
+#include "IronTank.h"
+#include "Camera/CameraTypes.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "HAL/PlatformApplicationMisc.h"
+#include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "Misc/CommandLine.h"
+#include "Net/UnrealNetwork.h"
+#include "UnrealClient.h"
+
+void UIronGameInstance::Init()
+{
+	Super::Init();
+	if (!GEngine) return;
+	GEngine->OnNetworkFailure().AddWeakLambda(this, [this](UWorld*, UNetDriver*, ENetworkFailure::Type, const FString& Text)
+	{
+		Message = TEXT("Network problem: ") + Text;
+	});
+	GEngine->OnTravelFailure().AddWeakLambda(this, [this](UWorld*, ETravelFailure::Type, const FString& Text)
+	{
+		Message = TEXT("Could not connect: ") + Text;
+	});
+}
+
+AIronGameState::AIronGameState()
+{
+	bReplicates = true;
+}
+
+void AIronGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(AIronGameState, MapId);
+	DOREPLIFETIME(AIronGameState, Seed);
+	DOREPLIFETIME(AIronGameState, ModeId);
+	DOREPLIFETIME(AIronGameState, bInMenu);
+	DOREPLIFETIME(AIronGameState, RedScore);
+	DOREPLIFETIME(AIronGameState, BlueScore);
+	DOREPLIFETIME(AIronGameState, TimeLeft);
+	DOREPLIFETIME(AIronGameState, Winner);
+	DOREPLIFETIME(AIronGameState, Feed);
+	DOREPLIFETIME(AIronGameState, Felled);
+}
+
+void AIronGameState::OnRep_Setup()
+{
+	if (Arena || MapId < 0) return;
+	Arena = GetWorld()->SpawnActor<AArena>();
+	Arena->Build(EMapKind(MapId), Seed);
+	OnRep_Felled();
+}
+
+void AIronGameState::OnRep_Felled()
+{
+	if (!Arena) return;
+	if (Felled.Num() == 0) { Arena->RaiseAllTrees(); return; }
+	for (const FFelledTree& F : Felled) Arena->Fell(F.Tree, F.Yaw); // already fallen ones are skipped
+}
+
+AIronGameMode::AIronGameMode()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	GameStateClass = AIronGameState::StaticClass();
+	PlayerControllerClass = AIronController::StaticClass();
+	HUDClass = AIronHud::StaticClass();
+	DefaultPawnClass = nullptr;
+}
+
+void AIronGameMode::InitGame(const FString& Name, const FString& Options, FString& ErrorMessage)
+{
+	Super::InitGame(Name, Options, ErrorMessage);
+	// A test can start a match straight from the command line with -autoplay.
+	const bool bAuto = FParse::Param(FCommandLine::Get(), TEXT("autoplay"));
+	bMenu = !UGameplayStatics::HasOption(Options, TEXT("Play")) && !bAuto && GetNetMode() != NM_DedicatedServer;
+	// -hostonly runs a server with nobody playing on it. 60 frames a second is plenty and leaves the CPU free.
+	bServerOnly = !bMenu && FParse::Param(FCommandLine::Get(), TEXT("hostonly"));
+	if (bServerOnly && GEngine) GEngine->SetMaxFPS(60);
+	MapId = FMath::Clamp(UGameplayStatics::GetIntOption(Options, TEXT("Map"), 0), 0, 2);
+	ModeId = FMath::Clamp(UGameplayStatics::GetIntOption(Options, TEXT("Mode"), 0), 0, 1);
+	TankCount = 1 + FMath::Clamp(UGameplayStatics::GetIntOption(Options, TEXT("Bots"), 7), 0, 15);
+	FParse::Value(FCommandLine::Get(), TEXT("field="), MapId);
+	FParse::Value(FCommandLine::Get(), TEXT("tankmode="), ModeId);
+	if (bMenu) { TankCount = 6; ModeId = 0; }
+}
+
+void AIronGameMode::InitGameState()
+{
+	Super::InitGameState();
+	AIronGameState* GS = GetGameState<AIronGameState>();
+	GS->Seed = 7919 + MapId;
+	GS->ModeId = ModeId;
+	GS->bInMenu = bMenu;
+	GS->MapId = MapId;
+	GS->OnRep_Setup();
+}
+
+void AIronGameMode::StartPlay()
+{
+	Super::StartPlay();
+	bStarted = true;
+	FillBots();
+}
+
+uint8 AIronGameMode::PickTeam() const
+{
+	if (ModeId != 1) return 0;
+	int32 Red = 0, Blue = 0;
+	for (TActorIterator<AIronTank> It(GetWorld()); It; ++It)
+	{
+		if (It->Team == 1) Red++;
+		if (It->Team == 2) Blue++;
+	}
+	return Red <= Blue ? 1 : 2;
+}
+
+AIronTank* AIronGameMode::NewTank(bool bBot, uint8 Team)
+{
+	FActorSpawnParameters P;
+	P.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AIronTank* T = GetWorld()->SpawnActor<AIronTank>(FVector::ZeroVector, FRotator::ZeroRotator, P);
+	T->bBot = bBot;
+	T->Team = Team;
+	T->Paint = NextPaint++;
+	static const TCHAR* Names[] = { TEXT("Viper"), TEXT("Mauler"), TEXT("Sandstorm"), TEXT("Badger"), TEXT("Hammer"), TEXT("Jackal"), TEXT("Rhino"), TEXT("Cobra") };
+	T->TankName = bBot ? FString::Printf(TEXT("%s (bot)"), Names[T->Paint % 8]) : FString::Printf(TEXT("Player %d"), T->Paint + 1);
+	return T;
+}
+
+void AIronGameMode::Spawn(AIronTank* Tank)
+{
+	// Try points on a ring and take the one farthest from any enemy. Teams start on opposite sides.
+	FVector Best(13500, 0, 0);
+	float BestScore = -1;
+	for (int32 i = 0; i < 24; i++)
+	{
+		float A = 2 * PI * i / 24 + 0.05f;
+		if (Tank->Team) A = (Tank->Team == 1 ? PI : 0.f) + (i - 12) * 0.075f;
+		const float Radius = 13500.f - (i % 2) * 500.f;
+		const FVector P(FMath::Cos(A) * Radius, FMath::Sin(A) * Radius, 170);
+		const AArena* Ar = GetGameState<AIronGameState>()->Arena;
+		if (Tank->Blocked(P + FVector(0, 0, Ar ? Ar->HeightAt(P.X, P.Y) : 0), (-P).Rotation().Yaw)) continue;
+		float Near = 40000;
+		for (TActorIterator<AIronTank> It(GetWorld()); It; ++It)
+		{
+			if (*It == Tank || It->bDead) continue;
+			const bool bFriend = Tank->Team && It->Team == Tank->Team;
+			const float D = FVector::Dist2D(It->GetActorLocation(), P);
+			if (!bFriend || D < 900) Near = FMath::Min(Near, D);
+		}
+		const float Score = Near + FMath::FRandRange(0.f, 2500.f);
+		if (Score > BestScore) { BestScore = Score; Best = P; }
+	}
+	Tank->ServerSpawnAt(Best, (-Best).Rotation().Yaw);
+}
+
+FString AIronGameMode::InitNewPlayer(APlayerController* NewPlayer, const FUniqueNetIdRepl& UniqueId, const FString& Options, const FString& Portal)
+{
+	// The join address carries the side the player picked in their menu.
+	if (AIronController* C = Cast<AIronController>(NewPlayer)) C->bEnemySide = UGameplayStatics::HasOption(Options, TEXT("Enemy"));
+	return Super::InitNewPlayer(NewPlayer, UniqueId, Options, Portal);
+}
+
+void AIronGameMode::RestartPlayer(AController* NewPlayer)
+{
+	if (bMenu || !NewPlayer || NewPlayer->GetPawn()) return;
+	if (bServerOnly && NewPlayer->IsLocalController()) return; // the server itself has no tank
+	// Friends play on the host's team unless they chose to play against the host.
+	const AIronController* Joining = Cast<AIronController>(NewPlayer);
+	const bool bEnemy = Joining && Joining->bEnemySide;
+	const APlayerController* Host = GetWorld()->GetFirstPlayerController();
+	const AIronTank* HostTank = Host && Host != NewPlayer ? Cast<AIronTank>(Host->GetPawn()) : nullptr;
+	uint8 Team = 0;
+	// With no host tank (a server on its own) the red team is the Abrams side.
+	const uint8 HostTeam = HostTank ? HostTank->Team : bServerOnly && ModeId == 1 ? 1 : 0;
+	if (HostTeam) Team = bEnemy ? 3 - HostTeam : HostTeam;
+	else Team = PickTeam();
+	int32 N = 0;
+	for (TActorIterator<AIronTank> It(GetWorld()); It; ++It) N++;
+	// A joining player takes the place of a bot on their side. With no bot left there, the other side keeps its numbers.
+	if (N >= TankCount)
+		for (TActorIterator<AIronTank> It(GetWorld()); It; ++It)
+			if (It->bBot && It->Team == Team) { It->Destroy(); break; }
+	AIronTank* T = NewTank(false, Team);
+	T->bEnemySide = bEnemy;
+	NewPlayer->Possess(T);
+	Spawn(T);
+}
+
+void AIronGameMode::FillBots()
+{
+	if (!bStarted) return;
+	int32 N = 0;
+	for (TActorIterator<AIronTank> It(GetWorld()); It; ++It) if (IsValid(*It)) N++;
+	const int32 Humans = GetNumPlayers();
+	const int32 Want = bMenu ? TankCount : FMath::Max(TankCount, Humans);
+	for (; N < Want; N++) Spawn(NewTank(true, PickTeam()));
+}
+
+void AIronGameMode::Logout(AController* Exiting)
+{
+	if (Exiting && Exiting->GetPawn()) Exiting->GetPawn()->Destroy();
+	Super::Logout(Exiting);
+}
+
+void AIronGameMode::Killed(AIronTank* Victim, AIronTank* By)
+{
+	AIronGameState* GS = GetGameState<AIronGameState>();
+	Respawns.Emplace(Victim, 5.f);
+	if (By && By != Victim)
+	{
+		By->Kills++;
+		if (By->Team == 1) GS->RedScore++;
+		if (By->Team == 2) GS->BlueScore++;
+	}
+	GS->Feed.Add(By && By != Victim ? FString::Printf(TEXT("%s destroyed %s"), *By->TankName, *Victim->TankName)
+		: FString::Printf(TEXT("%s blew up"), *Victim->TankName));
+	if (GS->Feed.Num() > 5) GS->Feed.RemoveAt(0);
+	if (bMenu) return;
+	if (ModeId == 0 && By && By->Kills >= 10) GS->Winner = By->TankName + TEXT(" wins!");
+	if (ModeId == 1 && GS->RedScore >= 20) GS->Winner = TEXT("Red team wins!");
+	if (ModeId == 1 && GS->BlueScore >= 20) GS->Winner = TEXT("Blue team wins!");
+}
+
+void AIronGameMode::Restart()
+{
+	AIronGameState* GS = GetGameState<AIronGameState>();
+	GS->Winner.Empty();
+	GS->RedScore = GS->BlueScore = 0;
+	GS->TimeLeft = 600;
+	GS->Feed.Empty();
+	GS->Felled.Empty();
+	GS->OnRep_Felled();
+	Respawns.Empty();
+	for (TActorIterator<AIronTank> It(GetWorld()); It; ++It)
+	{
+		It->Kills = It->Deaths = 0;
+		Spawn(*It);
+	}
+}
+
+void AIronGameMode::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	// The host's side drives Abrams and the other side Soviet tanks. The menu shows both.
+	const APlayerController* Host = GetWorld()->GetFirstPlayerController();
+	const AIronTank* HostTank = Host ? Cast<AIronTank>(Host->GetPawn()) : nullptr;
+	// -mykind=2 puts the host in a Soviet tank, for close-up screenshots of it.
+	int32 Forced = 0;
+	FParse::Value(FCommandLine::Get(), TEXT("mykind="), Forced);
+	const uint8 HostTeam = HostTank ? HostTank->Team : bServerOnly && ModeId == 1 ? 1 : 0;
+	const bool bSidesKnown = HostTank || bServerOnly;
+	for (TActorIterator<AIronTank> It(GetWorld()); It; ++It)
+	{
+		if (bMenu) It->SetKind(It->Paint % 2 ? 2 : 1);
+		else if (Forced && *It == HostTank) It->SetKind(Forced);
+		else if (bSidesKnown && It->Team) It->SetKind(It->Team == HostTeam ? 1 : 2);
+		else if (bSidesKnown) It->SetKind(!It->bBot && !It->bEnemySide ? 1 : 2);
+	}
+	// A moving tank knocks over any tree it drives into.
+	if (AIronGameState* State = GetGameState<AIronGameState>(); State && State->Arena)
+	{
+		bool bChanged = false;
+		TArray<int32> Under;
+		for (TActorIterator<AIronTank> It(GetWorld()); It; ++It)
+		{
+			if (It->bDead || FMath::Abs(It->Speed()) < 40) continue;
+			Under.Reset();
+			State->Arena->TreesUnder(It->GetActorLocation(), It->HullYaw(), Under);
+			for (const int32 Index : Under)
+			{
+				// It falls away from the tank, mostly in the direction of travel.
+				const FVector Out = (State->Arena->Trees[Index].Base - It->GetActorLocation()).GetSafeNormal2D();
+				const FVector Dir = It->GetActorForwardVector() * FMath::Sign(It->Speed()) + Out * 0.6f;
+				State->Felled.Add(FFelledTree{ Index, float(Dir.Rotation().Yaw) });
+				bChanged = true;
+			}
+			// Mark them down at once so the next tank does not add them again.
+			if (Under.Num()) State->OnRep_Felled();
+		}
+	}
+	AIronGameState* GS = GetGameState<AIronGameState>();
+	for (int32 i = Respawns.Num() - 1; i >= 0; i--)
+	{
+		Respawns[i].Value -= DeltaSeconds;
+		if (Respawns[i].Value > 0) continue;
+		if (AIronTank* T = Respawns[i].Key.Get()) Spawn(T);
+		Respawns.RemoveAt(i);
+	}
+	Clock += DeltaSeconds;
+	if (Clock < 1) return;
+	Clock -= 1;
+	FillBots();
+	if (bMenu) return;
+	if (!GS->Winner.IsEmpty())
+	{
+		if (++OverClock >= 10) { OverClock = 0; Restart(); }
+	}
+	else if (--GS->TimeLeft <= 0)
+	{
+		if (ModeId == 1)
+			GS->Winner = GS->RedScore > GS->BlueScore ? TEXT("Red team wins!") : GS->BlueScore > GS->RedScore ? TEXT("Blue team wins!") : TEXT("Draw!");
+		else
+		{
+			AIronTank* Top = nullptr;
+			for (TActorIterator<AIronTank> It(GetWorld()); It; ++It) if (!Top || It->Kills > Top->Kills) Top = *It;
+			GS->Winner = Top ? Top->TankName + TEXT(" wins!") : TEXT("Time!");
+		}
+	}
+}
+
+AIronController::AIronController()
+{
+	bShowMouseCursor = false;
+	// Keep the view on the controller so that our chase camera (CalcCamera) is used.
+	bAutoManageActiveCameraTarget = false;
+}
+
+void AIronController::BeginPlay()
+{
+	Super::BeginPlay();
+	if (!IsLocalController()) return;
+	const TCHAR* Cmd = FCommandLine::Get();
+	bAuto = FParse::Param(Cmd, TEXT("autoplay"));
+	FParse::Value(Cmd, TEXT("shot="), ShotPath);
+	ShotAt = 12;
+	FParse::Value(Cmd, TEXT("shotat="), ShotAt);
+}
+
+bool AIronController::InMenu() const
+{
+	const AIronGameState* GS = GetWorld()->GetGameState<AIronGameState>();
+	return GS && GS->bInMenu;
+}
+
+void AIronController::OnPossess(APawn* InPawn)
+{
+	Super::OnPossess(InPawn);
+}
+
+void AIronController::PlayerTick(float DeltaTime)
+{
+	Super::PlayerTick(DeltaTime);
+	RunTests(DeltaTime);
+	const bool bMenu = InMenu();
+	if (!bMenu && WasInputKeyJustPressed(EKeys::Escape)) bPaused = !bPaused;
+	const bool bCursor = bMenu || bPaused;
+	if (bCursor != bShowMouseCursor)
+	{
+		bShowMouseCursor = bCursor;
+		if (bCursor) SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false));
+		else SetInputMode(FInputModeGameOnly());
+	}
+	if (bCursor && WasInputKeyJustPressed(EKeys::LeftMouseButton)) Click();
+	if (bMenu) { TickTyping(); return; }
+	if (AIronTank* T = Cast<AIronTank>(GetPawn()))
+	{
+		const UIronGameInstance* GI = GetGameInstance<UIronGameInstance>();
+		if (!bSentName && GI)
+		{
+			FString Name;
+			if (FParse::Value(FCommandLine::Get(), TEXT("name="), Name)) T->ServerName(Name);
+			bSentName = true;
+		}
+		TickTank(T, DeltaTime);
+	}
+}
+
+void AIronController::TickTank(AIronTank* T, float Dt)
+{
+	T->Throttle = T->Steer = 0;
+	bZoom = false;
+	if (!bPaused)
+	{
+		float MX = 0, MY = 0;
+		GetInputMouseDelta(MX, MY);
+		bZoom = IsInputKeyDown(EKeys::RightMouseButton);
+		const float Sens = bZoom ? 0.5f : 1.8f;
+		CamYaw = FRotator::NormalizeAxis(CamYaw + MX * Sens);
+		CamPitch = FMath::Clamp(CamPitch + MY * Sens, -25.f, 25.f);
+		T->Throttle = (IsInputKeyDown(EKeys::W) || IsInputKeyDown(EKeys::Up) ? 1.f : 0.f) - (IsInputKeyDown(EKeys::S) || IsInputKeyDown(EKeys::Down) ? 1.f : 0.f);
+		T->Steer = (IsInputKeyDown(EKeys::D) || IsInputKeyDown(EKeys::Right) ? 1.f : 0.f) - (IsInputKeyDown(EKeys::A) || IsInputKeyDown(EKeys::Left) ? 1.f : 0.f);
+		float Unused;
+		if (bAuto && !FParse::Value(FCommandLine::Get(), TEXT("closeup="), Unused)) { T->Throttle = 0.6f; T->Steer = 0.15f; }
+	}
+	const bool bTreeTest = FParse::Param(FCommandLine::Get(), TEXT("treetest"));
+	if (bTreeTest || FParse::Param(FCommandLine::Get(), TEXT("rocktest")))
+	{
+		const AIronGameState* State = GetWorld()->GetGameState<AIronGameState>();
+		static FVector Rock = FVector::ZeroVector;
+		if (Rock.Z == 0 && State && State->Arena)
+		{
+			for (const FVector& B : State->Arena->Boulders)
+			{
+				if (!bTreeTest && B.Z > Rock.Z) Rock = B;
+			}
+			if (bTreeTest)
+			{
+				Rock = FVector::ZeroVector;
+				for (const AArena::FTree& Tree : State->Arena->Trees)
+					if (Rock.Z == 0 || Tree.Base.Size2D() < Rock.Size2D()) Rock = FVector(Tree.Base.X, Tree.Base.Y, 55);
+			}
+			const float From = FMath::RadiansToDegrees(FMath::Atan2(-Rock.Y, -Rock.X));
+			const FVector Start = FVector(Rock.X, Rock.Y, 0) + FRotator(0, From, 0).Vector() * (Rock.Z + 900);
+			T->ServerSpawnAt(Start, From + 180);
+		}
+		T->Throttle = 1;
+		T->Steer = 0;
+		static float Since = 0;
+		if ((Since += Dt) > 1 && State && State->Arena)
+		{
+			Since = 0;
+			UE_LOG(LogTemp, Display, TEXT("ROCKTEST radius %.0f gap %.0f depth %.1f speed %.0f trees down %d"), Rock.Z,
+				FVector::Dist2D(T->GetActorLocation(), FVector(Rock.X, Rock.Y, 0)), State->Arena->BoulderDepth(T->GetActorLocation(), T->HullYaw()), T->Speed(), State->Felled.Num());
+		}
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("climbtest")))
+	{
+		const AIronGameState* State = GetWorld()->GetGameState<AIronGameState>();
+		static AArena::FMound Mound{ 0, 0, 0, 0 };
+		if (Mound.Top == 0 && State && State->Arena)
+		{
+			for (const AArena::FMound& M : State->Arena->Mounds)
+				if (M.Top > Mound.Top && M.Radius < 260 && FVector2D(M.X, M.Y).Size() < 9000) Mound = M;
+			// Line up so that only the right-hand track meets it.
+			T->ServerSpawnAt(FVector(Mound.X - 900, Mound.Y - 190, 0), 0);
+		}
+		T->Throttle = T->GetActorLocation().X < Mound.X - 40 ? 0.6f : 0.f;
+		T->Steer = 0;
+		static float Since = 0;
+		if ((Since += Dt) > 0.5f)
+		{
+			Since = 0;
+			UE_LOG(LogTemp, Display, TEXT("CLIMBTEST rock top %.0f radius %.0f at x %.0f: tank x %.0f roll %.1f pitch %.1f speed %.0f"), Mound.Top, Mound.Radius, Mound.X,
+				T->GetActorLocation().X, T->GetActorRotation().Roll, T->GetActorRotation().Pitch, T->Speed());
+		}
+	}
+	// The gun aims at whatever is under the crosshair.
+	FMinimalViewInfo View;
+	CalcCamera(0, View);
+	const FVector From = View.Location + View.Rotation.Vector() * (bZoom ? 100 : 900);
+	const FVector To = From + View.Rotation.Vector() * 30000;
+	FCollisionObjectQueryParams Obj;
+	Obj.AddObjectTypesToQuery(ECC_WorldDynamic);
+	Obj.AddObjectTypesToQuery(ECC_WorldStatic);
+	Obj.AddObjectTypesToQuery(ECC_Pawn);
+	FCollisionQueryParams Q(NAME_None, false, T);
+	FHitResult Hit;
+	T->AimPoint = GetWorld()->LineTraceSingleByObjectType(Hit, From, To, Obj, Q) ? Hit.ImpactPoint : To;
+	// Close-up screenshots keep the gun pointing ahead.
+	float Angle;
+	if (FParse::Value(FCommandLine::Get(), TEXT("closeup="), Angle)) { T->AimPoint = T->GetActorLocation() + T->GetActorForwardVector() * 6000; return; }
+	if (!bPaused && (IsInputKeyDown(EKeys::LeftMouseButton) || IsInputKeyDown(EKeys::SpaceBar) || bAuto)) T->TryFire();
+}
+
+void AIronController::CalcCamera(float DeltaTime, FMinimalViewInfo& Out)
+{
+	Out.FOV = 85;
+	const AIronTank* T = Cast<AIronTank>(GetPawn());
+	if (!T)
+	{
+		// Menu or spectating: a slow orbit over the battlefield.
+		const float A = GetWorld()->GetTimeSeconds() * 0.07f;
+		const FVector At(FMath::Cos(A) * 7000, FMath::Sin(A) * 7000, 3200);
+		Out.Location = At;
+		Out.Rotation = (FVector(0, 0, 200) - At).Rotation();
+		for (TActorIterator<AIronTank> It(GetWorld()); It; ++It)
+		{
+			// Follow one of the fighting tanks closely.
+			const FVector P = It->GetActorLocation();
+			Out.Location = P + FVector(FMath::Cos(A * 3) * 1100, FMath::Sin(A * 3) * 1100, 350);
+			Out.Rotation = (P + FVector(0, 0, 60) - Out.Location).Rotation();
+			Out.FOV = 70;
+			break;
+		}
+		return;
+	}
+	float Around = 0;
+	if (FParse::Value(FCommandLine::Get(), TEXT("closeup="), Around))
+	{
+		Out.Location = T->GetActorLocation() + FRotator(0, T->HullYaw() + Around, 0).Vector() * 800 + FVector(0, 0, 190);
+		Out.Rotation = (T->GetActorLocation() + FVector(0, 0, 20) - Out.Location).Rotation();
+		Out.FOV = 60;
+		return;
+	}
+	const FRotator Look(CamPitch, CamYaw, 0);
+	Out.Rotation = Look;
+	if (bZoom)
+	{
+		Out.Location = T->GetActorLocation() + FVector(0, 0, 130) + FRotator(0, CamYaw, 0).Vector() * 60;
+		Out.FOV = 28;
+		return;
+	}
+	const FVector Pivot = T->GetActorLocation() + FVector(0, 0, 230);
+	FVector At = Pivot - Look.Vector() * 1150 + FVector(0, 0, 80);
+	// Keep the camera out of walls and above the ground.
+	FCollisionObjectQueryParams Obj;
+	Obj.AddObjectTypesToQuery(ECC_WorldDynamic);
+	FCollisionQueryParams Q(NAME_None, false, T);
+	FHitResult Hit;
+	if (GetWorld()->LineTraceSingleByObjectType(Hit, Pivot, At, Obj, Q)) At = Hit.ImpactPoint + (Pivot - At).GetSafeNormal() * 40;
+	const AIronGameState* GS = GetWorld()->GetGameState<AIronGameState>();
+	if (GS && GS->Arena) At.Z = FMath::Max(At.Z, GS->Arena->HeightAt(At.X, At.Y) + 80);
+	Out.Location = At;
+}
+
+void AIronController::TickTyping()
+{
+	UIronGameInstance* GI = GetGameInstance<UIronGameInstance>();
+	if (!GI) return;
+	static const FKey Digits[] = { EKeys::Zero, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine };
+	static const FKey Pad[] = { EKeys::NumPadZero, EKeys::NumPadOne, EKeys::NumPadTwo, EKeys::NumPadThree, EKeys::NumPadFour, EKeys::NumPadFive, EKeys::NumPadSix, EKeys::NumPadSeven, EKeys::NumPadEight, EKeys::NumPadNine };
+	for (int32 i = 0; i < 10; i++)
+		if ((WasInputKeyJustPressed(Digits[i]) || WasInputKeyJustPressed(Pad[i])) && GI->Address.Len() < 40) GI->Address.AppendInt(i);
+	if (WasInputKeyJustPressed(EKeys::Period) || WasInputKeyJustPressed(EKeys::Decimal)) GI->Address += TEXT(".");
+	if (WasInputKeyJustPressed(EKeys::BackSpace) && GI->Address.Len()) GI->Address.LeftChopInline(1);
+	if (WasInputKeyJustPressed(EKeys::V) && (IsInputKeyDown(EKeys::LeftControl) || IsInputKeyDown(EKeys::RightControl)))
+	{
+		FString Clip;
+		FPlatformApplicationMisc::ClipboardPaste(Clip);
+		GI->Address = Clip.TrimStartAndEnd().Left(60);
+	}
+}
+
+void AIronController::Click()
+{
+	const AIronHud* H = Cast<AIronHud>(GetHUD());
+	UIronGameInstance* GI = GetGameInstance<UIronGameInstance>();
+	float X, Y;
+	if (!H || !GI || !GetMousePosition(X, Y)) return;
+	Press(H->ButtonAt(X, Y));
+}
+
+void AIronController::Press(const FString& Id)
+{
+	UIronGameInstance* GI = GetGameInstance<UIronGameInstance>();
+	if (!GI) return;
+	const FString Options = FString::Printf(TEXT("Play?Map=%d?Mode=%d?Bots=%d"), GI->MenuMap, GI->MenuMode, GI->MenuBots);
+	if (Id == TEXT("map")) GI->MenuMap = (GI->MenuMap + 1) % 3;
+	else if (Id == TEXT("mode")) GI->MenuMode = (GI->MenuMode + 1) % 2;
+	else if (Id == TEXT("bots")) GI->MenuBots = (GI->MenuBots + 2) % 17 == 0 ? 0 : (GI->MenuBots + 2) % 16;
+	else if (Id == TEXT("play")) { GI->Message.Empty(); UGameplayStatics::OpenLevel(this, TEXT("/Game/Maps/Arena"), true, Options); }
+	else if (Id == TEXT("host")) { GI->Message.Empty(); UGameplayStatics::OpenLevel(this, TEXT("/Game/Maps/Arena"), true, TEXT("listen?") + Options); }
+	else if (Id == TEXT("join") && !GI->Address.IsEmpty()) { GI->Message = TEXT("Connecting to ") + GI->Address + TEXT("..."); ClientTravel(GI->Address + (GI->bJoinEnemy ? TEXT("?Enemy") : TEXT("")), TRAVEL_Absolute); }
+	else if (Id == TEXT("side")) GI->bJoinEnemy = !GI->bJoinEnemy;
+	else if (Id == TEXT("quit")) UKismetSystemLibrary::QuitGame(this, this, EQuitPreference::Quit, false);
+	else if (Id == TEXT("resume")) bPaused = false;
+	else if (Id == TEXT("leave")) { bPaused = false; UGameplayStatics::OpenLevel(this, TEXT("/Game/Maps/Arena"), true); }
+}
+
+void AIronController::RunTests(float Dt)
+{
+	// -autohost and -autojoin=<address> press the menu's Host or Join button once. Release builds
+	// ignore a map or address given on the command line, so online tests need these.
+	static bool bWentOnline = false;
+	if (!bWentOnline && GetWorld()->GetTimeSeconds() > 1)
+	{
+		bWentOnline = true;
+		UIronGameInstance* GI = GetGameInstance<UIronGameInstance>();
+		if (GI && FParse::Param(FCommandLine::Get(), TEXT("hostonly")))
+		{
+			FParse::Value(FCommandLine::Get(), TEXT("bots="), GI->MenuBots);
+			Press(TEXT("host"));
+		}
+		else if (FParse::Param(FCommandLine::Get(), TEXT("autohost"))) Press(TEXT("host"));
+		else if (GI && FParse::Value(FCommandLine::Get(), TEXT("autojoin="), GI->Address))
+		{
+			GI->bJoinEnemy = FParse::Param(FCommandLine::Get(), TEXT("enemy"));
+			Press(TEXT("join"));
+		}
+	}
+	// -shot=file.png takes a screenshot after -shotat seconds and quits.
+	if (ShotPath.IsEmpty()) return;
+	TestClock += Dt;
+	// Average frame rate over the seconds before the screenshot.
+	static int32 Frames = 0;
+	static double From = 0;
+	if (TestClock > ShotAt - 3 && !bShot) { if (!Frames++) From = FPlatformTime::Seconds(); }
+	if (!bShot && TestClock > ShotAt)
+	{
+		bShot = true;
+		if (const AIronGameState* State = GetWorld()->GetGameState<AIronGameState>(); State && State->Arena)
+		{
+			int32 Down = 0;
+			for (const AArena::FTree& Tree : State->Arena->Trees) Down += Tree.bDown;
+			UE_LOG(LogTemp, Display, TEXT("IRONTEST trees down %d of %d"), Down, State->Arena->Trees.Num());
+		}
+		if (Frames > 1) UE_LOG(LogTemp, Display, TEXT("IRONTEST fps %.0f"), (Frames - 1) / (FPlatformTime::Seconds() - From));
+		FScreenshotRequest::RequestScreenshot(ShotPath, true, false);
+		for (TActorIterator<AIronTank> It(GetWorld()); It; ++It)
+			UE_LOG(LogTemp, Display, TEXT("IRONTEST tank '%s' team %d pos %s hp %.0f kills %d deaths %d"), *It->TankName, It->Team, *It->GetActorLocation().ToString(), It->Health, It->Kills, It->Deaths);
+	}
+	if (TestClock > ShotAt + 2) FPlatformMisc::RequestExit(false);
+}

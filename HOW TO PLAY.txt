@@ -1,0 +1,47 @@
+IRON DUNES - online tank battles
+
+STARTING
+1. Unzip the whole folder somewhere (do not run it from inside the zip).
+2. Run IronDunes.exe.
+   - Windows may say "Windows protected your PC" because the game is not signed.
+     Click "More info", then "Run anyway". Only do this if you got the zip from someone you trust.
+   - If it asks to install prerequisites, or does not start, run the installer
+     Engine\Extras\Redist\en-us\vc_redist.x64.exe.
+Needs 64-bit Windows 10 or 11 and a graphics card with DirectX 12.
+
+CONTROLS
+W / S          drive forward / back
+A / D          turn
+Mouse          aim
+Left click     fire (or Space)
+Right click    zoom
+Tab            scores
+Esc            pause menu
+
+PLAYING TOGETHER
+- One player clicks "Host online game".
+- Everyone else types the host's IP address in the Join box and clicks "Join".
+- Same home network: use the host's local address (on the host's PC, run "ipconfig"
+  and look for "IPv4 Address").
+- Over the internet: the host forwards UDP port 7777 on their router and shares their
+  public IP address.
+- The host: if Windows Firewall asks, allow the game.
+- Everyone needs the same version of the game.
+
+SERVER WITH NOBODY PLAYING
+- Double-click "Start Server.bat". It runs with no game window; press Enter in its window to stop it.
+- Friends join it like any other host. You can join it from the same PC with the address 127.0.0.1.
+- To change battlefield, mode or number of bots, edit the values at the top of the file in Notepad.
+- With no host, "With the host" means the Abrams side (the red team in Team Battle).
+
+PLAYING OVER THE INTERNET WITH TAILSCALE (optional, instead of port forwarding)
+- Everyone runs "Install Tailscale.bat" (it asks before installing) and signs in.
+- The host opens https://login.tailscale.com, goes to Machines, and uses "Share" on the hosting PC
+  to send each friend an invite link (or invites them to their own Tailscale network).
+- Friends accept the invite, then type the host's Tailscale address (starts with 100.) in the
+  Join box. The host sees that address by hovering over the Tailscale icon near the clock.
+
+SIDES
+The host's side drives M1E3 Abrams tanks with double armour. The other side drives Soviet-era tanks.
+Before joining, click "Join side" to play with the host (Abrams) or against the host (Soviet).
+To fight side by side, the host picks Team Battle. In Deathmatch everyone can shoot each other.
