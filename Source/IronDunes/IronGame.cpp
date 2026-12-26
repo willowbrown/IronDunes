@@ -325,7 +325,8 @@ void AIronController::BeginPlay()
 	Super::BeginPlay();
 	if (!IsLocalController()) return;
 	const TCHAR* Cmd = FCommandLine::Get();
-	bAuto = FParse::Param(Cmd, TEXT("autoplay"));
+	bAuto = FParse::Param(Cmd, TEXT("autoplay")) && !FParse::Param(Cmd, TEXT("touchtest")); // the scripted finger drives instead
+	bTouch = PLATFORM_ANDROID || PLATFORM_IOS || FParse::Param(Cmd, TEXT("touch"));
 	FParse::Value(Cmd, TEXT("shot="), ShotPath);
 	ShotAt = 12;
 	FParse::Value(Cmd, TEXT("shotat="), ShotAt);
@@ -348,14 +349,15 @@ void AIronController::PlayerTick(float DeltaTime)
 	RunTests(DeltaTime);
 	const bool bMenu = InMenu();
 	if (!bMenu && WasInputKeyJustPressed(EKeys::Escape)) bPaused = !bPaused;
-	const bool bCursor = bMenu || bPaused;
+	const bool bCursor = bMenu || bPaused || bTouch;
 	if (bCursor != bShowMouseCursor)
 	{
 		bShowMouseCursor = bCursor;
 		if (bCursor) SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false));
 		else SetInputMode(FInputModeGameOnly());
 	}
-	if (bCursor && WasInputKeyJustPressed(EKeys::LeftMouseButton)) Click();
+	if (bTouch) TickTouch();
+	else if (bCursor && WasInputKeyJustPressed(EKeys::LeftMouseButton)) Click();
 	if (bMenu) { TickTyping(); return; }
 	if (AIronTank* T = Cast<AIronTank>(GetPawn()))
 	{
@@ -377,13 +379,19 @@ void AIronController::TickTank(AIronTank* T, float Dt)
 	if (!bPaused)
 	{
 		float MX = 0, MY = 0;
-		GetInputMouseDelta(MX, MY);
-		bZoom = IsInputKeyDown(EKeys::RightMouseButton);
+		if (!bTouch) GetInputMouseDelta(MX, MY);
+		bZoom = bTouch ? bTouchZoom : IsInputKeyDown(EKeys::RightMouseButton);
 		const float Sens = bZoom ? 0.5f : 1.8f;
 		CamYaw = FRotator::NormalizeAxis(CamYaw + MX * Sens);
 		CamPitch = FMath::Clamp(CamPitch + MY * Sens, -25.f, 25.f);
 		T->Throttle = (IsInputKeyDown(EKeys::W) || IsInputKeyDown(EKeys::Up) ? 1.f : 0.f) - (IsInputKeyDown(EKeys::S) || IsInputKeyDown(EKeys::Down) ? 1.f : 0.f);
 		T->Steer = (IsInputKeyDown(EKeys::D) || IsInputKeyDown(EKeys::Right) ? 1.f : 0.f) - (IsInputKeyDown(EKeys::A) || IsInputKeyDown(EKeys::Left) ? 1.f : 0.f);
+		if (bTouch && Stick.SizeSquared() > 0.04f)
+		{
+			// A little slack on each axis, so driving straight is easy.
+			T->Throttle = FMath::Abs(Stick.Y) > 0.25f ? FMath::Clamp(-Stick.Y * 1.3f, -1.0, 1.0) : 0.f;
+			T->Steer = FMath::Abs(Stick.X) > 0.25f ? FMath::Clamp(Stick.X * 1.3f, -1.0, 1.0) : 0.f;
+		}
 		float Unused;
 		if (bAuto && !FParse::Value(FCommandLine::Get(), TEXT("closeup="), Unused)) { T->Throttle = 0.6f; T->Steer = 0.15f; }
 	}
@@ -454,7 +462,8 @@ void AIronController::TickTank(AIronTank* T, float Dt)
 	// Close-up screenshots keep the gun pointing ahead.
 	float Angle;
 	if (FParse::Value(FCommandLine::Get(), TEXT("closeup="), Angle)) { T->AimPoint = T->GetActorLocation() + T->GetActorForwardVector() * 6000; return; }
-	if (!bPaused && (IsInputKeyDown(EKeys::LeftMouseButton) || IsInputKeyDown(EKeys::SpaceBar) || bAuto)) T->TryFire();
+	const bool bFire = bTouch ? bTouchFire : IsInputKeyDown(EKeys::LeftMouseButton);
+	if (!bPaused && (bFire || IsInputKeyDown(EKeys::SpaceBar) || bAuto)) T->TryFire();
 }
 
 void AIronController::CalcCamera(float DeltaTime, FMinimalViewInfo& Out)
@@ -526,6 +535,86 @@ void AIronController::TickTyping()
 	}
 }
 
+bool AIronController::Finger(int32 Index, FVector2D& At) const
+{
+	float X = 0, Y = 0;
+	bool bDown = false;
+#if PLATFORM_ANDROID || PLATFORM_IOS
+	GetInputTouchState(static_cast<ETouchIndex::Type>(Index), X, Y, bDown);
+#else
+	bDown = Index == 0 && IsInputKeyDown(EKeys::LeftMouseButton) && GetMousePosition(X, Y);
+	// -touchtest plays a finger by script: drive, then drag to aim, then fire.
+	int32 W = 0, Ht = 0;
+	GetViewportSize(W, Ht);
+	if (Index == 0 && Ht > 0 && InMenu() && FParse::Param(FCommandLine::Get(), TEXT("touchtest")))
+	{
+		// In the menu: tap the host address row, then the keypad's delete key.
+		const float T = GetWorld()->GetTimeSeconds(), S = Ht / 900.f;
+		bDown = (T > 3 && T < 3.3f) || (T > 4 && T < 4.3f);
+		X = W / 2 + (T < 3.5f ? 0 : 130 * S);
+		Y = (T < 3.5f ? 613 : 642) * S;
+	}
+	else if (Index == 0 && Ht > 0 && !InMenu() && FParse::Param(FCommandLine::Get(), TEXT("touchtest")))
+	{
+		const FTouchPads Pads(W, Ht);
+		const float T = GetWorld()->GetTimeSeconds();
+		FVector2D P = FVector2D::ZeroVector;
+		if (T > 3 && T < 7) P = Pads.Stick - FVector2D(0, Pads.StickR);
+		else if (T > 8 && T < 10) P = FVector2D(W * 0.4f + (T - 8) * W * 0.1f, Ht * 0.45f);
+		else if (T > 11 && T < 12) P = Pads.Fire;
+		bDown = !P.IsZero();
+		X = P.X; Y = P.Y;
+		static float Logged = 0;
+		if (const AIronTank* Tank = Cast<AIronTank>(GetPawn()); Tank && T - Logged > 0.5f)
+		{
+			Logged = T;
+			UE_LOG(LogTemp, Display, TEXT("TOUCHTEST t %.1f speed %.0f camyaw %.1f reload %.1f"), T, Tank->Speed(), CamYaw, Tank->ReloadLeft());
+		}
+	}
+#endif
+	At = FVector2D(X, Y);
+	return bDown;
+}
+
+void AIronController::TickTouch()
+{
+	const AIronHud* H = Cast<AIronHud>(GetHUD());
+	int32 W = 0, Ht = 0;
+	GetViewportSize(W, Ht);
+	if (!H || Ht <= 0) return;
+	const FTouchPads Pads(W, Ht);
+	const bool bButtons = InMenu() || bPaused;
+	Stick = FVector2D::ZeroVector;
+	bTouchFire = false;
+	for (int32 i = 0; i < 5; i++)
+	{
+		FFingerState& F = Fingers[i];
+		FVector2D At;
+		if (!Finger(i, At)) { F.bDown = false; continue; }
+		if (!F.bDown)
+		{
+			F.bDown = true;
+			F.Last = At;
+			F.Role = 0; // 0 aims, 1 drives, 2 fires, 3 has done its work
+			if (bButtons) { F.Role = 3; Press(H->ButtonAt(At.X, At.Y)); }
+			else if (FVector2D::Distance(At, Pads.Stick) < Pads.StickR * 1.5f) F.Role = 1;
+			else if (FVector2D::Distance(At, Pads.Fire) < Pads.FireR * 1.2f) F.Role = 2;
+			else if (FVector2D::Distance(At, Pads.Zoom) < Pads.ZoomR * 1.2f) { F.Role = 3; bTouchZoom = !bTouchZoom; }
+			else if (FVector2D::Distance(At, Pads.Pause) < Pads.PauseR * 1.5f) { F.Role = 3; bPaused = true; }
+		}
+		if (bButtons) continue;
+		if (F.Role == 1) Stick = ((At - Pads.Stick) / Pads.StickR).GetClampedToMaxSize(1);
+		else if (F.Role == 2) bTouchFire = true;
+		else if (F.Role == 0)
+		{
+			const FVector2D Drag = (At - F.Last) * (900.f / Ht) * (bTouchZoom ? 0.05f : 0.15f);
+			CamYaw = FRotator::NormalizeAxis(CamYaw + Drag.X);
+			CamPitch = FMath::Clamp(float(CamPitch - Drag.Y), -25.f, 25.f);
+		}
+		F.Last = At;
+	}
+}
+
 void AIronController::Click()
 {
 	const AIronHud* H = Cast<AIronHud>(GetHUD());
@@ -547,6 +636,10 @@ void AIronController::Press(const FString& Id)
 	else if (Id == TEXT("host")) { GI->Message.Empty(); UGameplayStatics::OpenLevel(this, TEXT("/Game/Maps/Arena"), true, TEXT("listen?") + Options); }
 	else if (Id == TEXT("join") && !GI->Address.IsEmpty()) { GI->Message = TEXT("Connecting to ") + GI->Address + TEXT("..."); ClientTravel(GI->Address + (GI->bJoinEnemy ? TEXT("?Enemy") : TEXT("")), TRAVEL_Absolute); }
 	else if (Id == TEXT("side")) GI->bJoinEnemy = !GI->bJoinEnemy;
+	else if (Id == TEXT("keypad")) bKeypad = true;
+	else if (Id == TEXT("keydone")) bKeypad = false;
+	else if (Id == TEXT("key:del")) GI->Address.LeftChopInline(1);
+	else if (Id.StartsWith(TEXT("key:")) && GI->Address.Len() < 40) GI->Address += Id.RightChop(4);
 	else if (Id == TEXT("quit")) UKismetSystemLibrary::QuitGame(this, this, EQuitPreference::Quit, false);
 	else if (Id == TEXT("resume")) bPaused = false;
 	else if (Id == TEXT("leave")) { bPaused = false; UGameplayStatics::OpenLevel(this, TEXT("/Game/Maps/Arena"), true); }

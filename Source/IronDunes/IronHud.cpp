@@ -28,13 +28,18 @@ FString AIronHud::ButtonAt(float X, float Y) const
 
 void AIronHud::Button(const FString& Id, const FString& Label, float Y)
 {
-	const float W = 460 * S, H = 46 * S, X = Canvas->ClipX / 2 - W / 2;
+	const float W = 460 * S;
+	Box(Id, Label, Canvas->ClipX / 2 - W / 2, Y, W, 46 * S);
+}
+
+void AIronHud::Box(const FString& Id, const FString& Label, float X, float Y, float W, float H)
+{
 	float MX = -1, MY = -1;
 	if (PlayerOwner) PlayerOwner->GetMousePosition(MX, MY);
 	const bool bOver = MX >= X && MX <= X + W && MY >= Y && MY <= Y + H;
 	DrawRect(bOver ? FLinearColor(0.35f, 0.24f, 0.06f, 0.9f) : Panel, X, Y, W, H);
 	DrawRect(Gold, X, Y + H - 2, W, 2);
-	Text(Label, Canvas->ClipX / 2, Y + 9 * S, 1.4f, bOver ? Gold : FLinearColor::White, true);
+	Text(Label, X + W / 2, Y + 9 * S, 1.4f, bOver ? Gold : FLinearColor::White, true);
 	Buttons.Emplace(Id, FBox2D(FVector2D(X, Y), FVector2D(X + W, Y + H)));
 }
 
@@ -57,6 +62,7 @@ void AIronHud::Menu(AIronController* PC)
 	const float CX = Canvas->ClipX / 2;
 	Text(TEXT("IRON DUNES"), CX, 70 * S, 4.5f, Gold, true);
 	Text(TEXT("Online tank battles"), CX, 170 * S, 1.4f, Dim, true);
+	if (PC->bTouch && PC->bKeypad) { Keypad(GI); return; }
 	float Y = 240 * S;
 	auto Next = [&](const FString& Id, const FString& Label) { Button(Id, Label, Y); Y += 56 * S; };
 	Next(TEXT("map"), FString::Printf(TEXT("Battlefield:  %s"), MapName(GI->MenuMap)));
@@ -66,10 +72,44 @@ void AIronHud::Menu(AIronController* PC)
 	Next(TEXT("play"), TEXT("Play against bots"));
 	Next(TEXT("host"), TEXT("Host online game"));
 	Next(TEXT("side"), FString::Printf(TEXT("Join side:  %s"), GI->bJoinEnemy ? TEXT("Against the host (Soviet)") : TEXT("With the host (Abrams)")));
-	Next(TEXT("join"), FString::Printf(TEXT("Join:  %s_"), *GI->Address));
+	if (PC->bTouch) Next(TEXT("keypad"), FString::Printf(TEXT("Host address:  %s"), *GI->Address));
+	Next(TEXT("join"), PC->bTouch ? FString(TEXT("Join game")) : FString::Printf(TEXT("Join:  %s_"), *GI->Address));
 	Next(TEXT("quit"), TEXT("Quit"));
-	Text(TEXT("To join, type the host's IP address (or paste with Ctrl+V), then click Join. The host needs UDP port 7777 open."), CX, Y + 12 * S, 0.9f, Dim, true);
+	Text(PC->bTouch ? TEXT("To join, tap Host address, enter the host's IP address, then tap Join game.")
+		: TEXT("To join, type the host's IP address (or paste with Ctrl+V), then click Join. The host needs UDP port 7777 open."), CX, Y + 12 * S, 0.9f, Dim, true);
 	if (!GI->Message.IsEmpty()) Text(GI->Message, CX, Y + 46 * S, 1.1f, Gold, true);
+}
+
+void AIronHud::Keypad(const UIronGameInstance* GI)
+{
+	const float CX = Canvas->ClipX / 2;
+	Text(TEXT("Host address"), CX, 240 * S, 1.6f, Gold, true);
+	Text(GI->Address + TEXT("_"), CX, 300 * S, 2.f, FLinearColor::White, true);
+	static const TCHAR* Keys[] = { TEXT("1"), TEXT("2"), TEXT("3"), TEXT("4"), TEXT("5"), TEXT("6"), TEXT("7"), TEXT("8"), TEXT("9"), TEXT("."), TEXT("0"), TEXT("del") };
+	for (int32 i = 0; i < 12; i++)
+		Box(FString(TEXT("key:")) + Keys[i], Keys[i], CX + (i % 3 * 130 - 190) * S, (370 + i / 3 * 80) * S, 120 * S, 64 * S);
+	Box(TEXT("keydone"), TEXT("Done"), CX - 190 * S, 700 * S, 380 * S, 64 * S);
+}
+
+void AIronHud::Circle(FVector2D At, float R, FLinearColor Color, const FString& Label)
+{
+	for (int32 i = 0; i < 32; i++)
+	{
+		const float A = i * PI / 16, B = (i + 1) * PI / 16;
+		DrawLine(At.X + FMath::Cos(A) * R, At.Y + FMath::Sin(A) * R, At.X + FMath::Cos(B) * R, At.Y + FMath::Sin(B) * R, Color, 3 * S);
+	}
+	if (!Label.IsEmpty()) Text(Label, At.X, At.Y - 14 * S, 1.f, Color, true);
+}
+
+void AIronHud::TouchControls(AIronController* PC)
+{
+	const FTouchPads Pads(Canvas->ClipX, Canvas->ClipY);
+	const FLinearColor Faint(1, 1, 1, 0.55f);
+	Circle(Pads.Stick, Pads.StickR, Faint, FString());
+	Circle(Pads.Stick + PC->Stick * Pads.StickR, 45 * S, Gold, FString());
+	Circle(Pads.Fire, Pads.FireR, FLinearColor(1, 0.35f, 0.25f, 0.85f), TEXT("FIRE"));
+	Circle(Pads.Zoom, Pads.ZoomR, PC->bZoom ? Gold : Faint, TEXT("SIGHT"));
+	Circle(Pads.Pause, Pads.PauseR, Faint, TEXT("II"));
 }
 
 void AIronHud::Game(AIronController* PC, AIronGameState* GS)
@@ -133,6 +173,7 @@ void AIronHud::Game(AIronController* PC, AIronGameState* GS)
 	}
 	else Text(TEXT("Joining the battle..."), CX, CY, 1.6f, Gold, true);
 
+	if (PC->bTouch && Me && !PC->bPaused) TouchControls(PC);
 	if (!GS->Winner.IsEmpty()) Text(GS->Winner, CX, 150 * S, 3.f, Gold, true);
 	if (PC->IsInputKeyDown(EKeys::Tab) || !GS->Winner.IsEmpty()) Scores(GS, Me);
 	if (PC->bPaused)
@@ -142,7 +183,8 @@ void AIronHud::Game(AIronController* PC, AIronGameState* GS)
 		Button(TEXT("resume"), TEXT("Resume"), H * 0.34f);
 		Button(TEXT("leave"), TEXT("Leave to main menu"), H * 0.34f + 60 * S);
 		Button(TEXT("quit"), TEXT("Quit game"), H * 0.34f + 120 * S);
-		Text(TEXT("W/S drive   A/D turn   Mouse aim   Left click or Space fire   Right click gun sight   Tab scores"), CX, H * 0.34f + 200 * S, 1.f, Dim, true);
+		Text(PC->bTouch ? TEXT("Left stick drives. Drag anywhere else to aim. FIRE shoots, SIGHT looks through the gun.")
+			: TEXT("W/S drive   A/D turn   Mouse aim   Left click or Space fire   Right click gun sight   Tab scores"), CX, H * 0.34f + 200 * S, 1.f, Dim, true);
 	}
 }
 

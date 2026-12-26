@@ -100,14 +100,22 @@ public:
 
 	float CamYaw = 0, CamPitch = -8;
 	bool bZoom = false, bPaused = false;
+	// Phones and tablets (or -touch on a PC, where the mouse stands in for a finger).
+	bool bTouch = false, bKeypad = false;
+	FVector2D Stick = FVector2D::ZeroVector; // x turns right, y is down the screen
 
 private:
 	void TickTank(AIronTank* Tank, float Dt);
 	void TickTyping();
+	void TickTouch();
+	bool Finger(int32 Index, FVector2D& At) const;
 	void Click();
 	void Press(const FString& Id);
 	void RunTests(float Dt);
 	float TestClock = 0, ShotAt = 0;
 	FString ShotPath;
 	bool bSentName = false, bShot = false, bAuto = false;
+	struct FFingerState { bool bDown = false; uint8 Role = 0; FVector2D Last = FVector2D::ZeroVector; };
+	FFingerState Fingers[5];
+	bool bTouchFire = false, bTouchZoom = false;
 };

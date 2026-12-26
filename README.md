@@ -54,6 +54,16 @@ To rebuild it after changing the game, package a Shipping build into `Package`, 
   mode and bots at the top of the file).
 - Each player's own movement is trusted by the host, so this is for playing with friends, not strangers.
 
+## Android, Mac and iPhone
+There are no downloads for these yet; only Windows has been built and tested.
+
+- **Android:** the on-screen controls are in the game (left stick drives, drag to aim, FIRE, SIGHT, and a keypad
+  for the host address) and have been tried on a PC with `-touch`, not on a phone. To build: in the Epic Games
+  Launcher open the options of Unreal Engine 5.9 and add **Android**, then in the editor use
+  **Platforms > SDK Management** to install the Android SDK and package for Android.
+- **Mac:** needs a Mac with Unreal Engine 5.9 and Xcode; package for Mac from the editor.
+- **iPhone / iPad:** as for Mac, plus an Apple Developer account.
+
 ## Project layout
 - `Source/IronDunes` - all game code. Maps, tanks, effects, menus and sounds are built in code.
 - `Content` - textures, four materials and an empty map, created by `Tools/setup_assets.py`.
