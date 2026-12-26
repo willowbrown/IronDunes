@@ -29,6 +29,7 @@ PLAYING TOGETHER
 - Everyone needs the same version of the game.
 
 SERVER WITH NOBODY PLAYING
+- On an Android phone, tap "Run a server (nobody playing)". Keep it on screen and charging.
 - Double-click "Start Server.bat". It runs with no game window; press Enter in its window to stop it.
 - Friends join it like any other host. You can join it from the same PC with the address 127.0.0.1.
 - To change battlefield, mode or number of bots, edit the values at the top of the file in Notepad.
