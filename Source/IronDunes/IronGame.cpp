@@ -181,13 +181,8 @@ void AIronGameMode::RestartPlayer(AController* NewPlayer)
 	// Friends play on the host's team unless they chose to play against the host.
 	const AIronController* Joining = Cast<AIronController>(NewPlayer);
 	const bool bEnemy = Joining && Joining->bEnemySide;
-	const APlayerController* Host = GetWorld()->GetFirstPlayerController();
-	const AIronTank* HostTank = Host && Host != NewPlayer ? Cast<AIronTank>(Host->GetPawn()) : nullptr;
-	uint8 Team = 0;
-	// With no host tank (a server on its own) the red team is the Abrams side.
-	const uint8 HostTeam = HostTank ? HostTank->Team : bServerOnly && ModeId == 1 ? 1 : 0;
-	if (HostTeam) Team = bEnemy ? 3 - HostTeam : HostTeam;
-	else Team = PickTeam();
+	// In Team Battle blue is always the American side and red the Soviet side. The host is American.
+	const uint8 Team = ModeId == 1 ? (bEnemy ? 1 : 2) : 0;
 	int32 N = 0;
 	for (TActorIterator<AIronTank> It(GetWorld()); It; ++It) N++;
 	// A joining player takes the place of a bot on their side. With no bot left there, the other side keeps its numbers.
@@ -255,19 +250,18 @@ void AIronGameMode::Restart()
 void AIronGameMode::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
-	// The host's side drives Abrams and the other side Soviet tanks. The menu shows both.
+	// Blue drives Abrams and red drives Soviet tanks. In Deathmatch the players have the Abrams. The menu shows both.
 	const APlayerController* Host = GetWorld()->GetFirstPlayerController();
 	const AIronTank* HostTank = Host ? Cast<AIronTank>(Host->GetPawn()) : nullptr;
 	// -mykind=2 puts the host in a Soviet tank, for close-up screenshots of it.
 	int32 Forced = 0;
 	FParse::Value(FCommandLine::Get(), TEXT("mykind="), Forced);
-	const uint8 HostTeam = HostTank ? HostTank->Team : bServerOnly && ModeId == 1 ? 1 : 0;
 	const bool bSidesKnown = HostTank || bServerOnly;
 	for (TActorIterator<AIronTank> It(GetWorld()); It; ++It)
 	{
 		if (bMenu) It->SetKind(It->Paint % 2 ? 2 : 1);
 		else if (Forced && *It == HostTank) It->SetKind(Forced);
-		else if (bSidesKnown && It->Team) It->SetKind(It->Team == HostTeam ? 1 : 2);
+		else if (It->Team) It->SetKind(It->Team == 2 ? 1 : 2);
 		else if (bSidesKnown) It->SetKind(!It->bBot && !It->bEnemySide ? 1 : 2);
 	}
 	// A moving tank knocks over any tree it drives into.
@@ -964,7 +958,7 @@ void AIronController::RunTests(float Dt)
 		if (Frames > 1) UE_LOG(LogTemp, Display, TEXT("IRONTEST fps %.0f"), (Frames - 1) / (FPlatformTime::Seconds() - From));
 		FScreenshotRequest::RequestScreenshot(ShotPath, true, false);
 		for (TActorIterator<AIronTank> It(GetWorld()); It; ++It)
-			UE_LOG(LogTemp, Display, TEXT("IRONTEST tank '%s' team %d pos %s hp %.0f kills %d deaths %d"), *It->TankName, It->Team, *It->GetActorLocation().ToString(), It->Health, It->Kills, It->Deaths);
+			UE_LOG(LogTemp, Display, TEXT("IRONTEST tank '%s' kind %d team %d pos %s hp %.0f kills %d deaths %d"), *It->TankName, It->Kind, It->Team, *It->GetActorLocation().ToString(), It->Health, It->Kills, It->Deaths);
 	}
 	if (TestClock > ShotAt + 2) FPlatformMisc::RequestExit(false);
 }
