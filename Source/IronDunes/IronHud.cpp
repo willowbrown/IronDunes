@@ -226,7 +226,20 @@ void AIronHud::Game(AIronController* PC, AIronGameState* GS)
 	else Text(TEXT("Joining the battle..."), CX, CY, 1.6f, Gold, true);
 
 	if (PC->bTouch && Me && !PC->bPaused) TouchControls(PC);
-	if (!GS->Winner.IsEmpty()) Text(GS->Winner, CX, 150 * S, 3.f, Gold, true);
+	const FLinearColor Red(1, 0.3f, 0.2f), Blue(0.35f, 0.65f, 1);
+	if (!GS->Winner.IsEmpty())
+	{
+		// Whether that is good news for this player.
+		if (Me)
+		{
+			const bool bDraw = GS->Winner == TEXT("Draw!");
+			const bool bWon = GS->ModeId == 1 ? GS->Winner.StartsWith(Me->Team == 1 ? TEXT("Red") : TEXT("Blue")) : GS->Winner == Me->TankName + TEXT(" wins!");
+			Text(bDraw ? TEXT("DRAW") : bWon ? TEXT("YOU WIN") : TEXT("YOU LOSE"), CX, 56 * S, 4.f, bDraw ? Gold : bWon ? FLinearColor(0.4f, 1, 0.4f) : Red, true);
+		}
+		Text(GS->Winner, CX, 168 * S, 2.f, Gold, true);
+	}
+	else if (GS->ModeId == 1 && Me && Me->Team)
+		Text(Me->Team == 1 ? TEXT("YOUR TEAM: RED") : TEXT("YOUR TEAM: BLUE"), CX, 54 * S, 1.1f, Me->Team == 1 ? Red : Blue, true);
 	const UIronGameInstance* GI = PC->GetGameInstance<UIronGameInstance>();
 	if (PC->IsInputKeyDown(EKeys::Tab) || (GI && PC->PadDown(GI->Pad.Keys[FPadSetup::Scores])) || !GS->Winner.IsEmpty()) Scores(GS, Me);
 	if (PC->bPaused && PC->bPadSetup)

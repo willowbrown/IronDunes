@@ -305,6 +305,9 @@ void AIronGameMode::Tick(float DeltaSeconds)
 	Clock -= 1;
 	FillBots();
 	if (bMenu) return;
+	static bool bShortened = false;
+	int32 Short = 0;
+	if (!bShortened && FParse::Value(FCommandLine::Get(), TEXT("matchtime="), Short)) { bShortened = true; GS->TimeLeft = Short; }
 	if (!GS->Winner.IsEmpty())
 	{
 		if (++OverClock >= 10) { OverClock = 0; Restart(); }
