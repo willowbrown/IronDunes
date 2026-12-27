@@ -863,7 +863,7 @@ void AIronController::TickTouch()
 			else if (FVector2D::Distance(At, Pads.Pause) < Pads.PauseR * 1.5f) { F.Role = 3; bPaused = true; }
 		}
 		if (bButtons) continue;
-		if (F.Role == 1) Stick = ((At - Pads.Stick) / Pads.StickR).GetClampedToMaxSize(1);
+		if (F.Role == 1) Stick = (At - Pads.Stick) / FMath::Max(double(Pads.StickR), (At - Pads.Stick).Size());
 		else if (F.Role == 2) bTouchFire = true;
 		else if (F.Role == 0)
 		{
